@@ -195,6 +195,35 @@ export function cleanStop(input) {
   };
 }
 
+/* ---------- 注意点（配送先ごと） ---------- */
+
+/**
+ * 配送先を見分けるキー。PDF によって空白や全角・半角がゆれる（「麺処かいしん六本木店」「麺処かいしん 六本木店」）ので、
+ * NFKC でそろえ、空白を除き、英字は小文字にする。
+ */
+export function placeKey(name) {
+  return String(name ?? '').normalize('NFKC').replace(/[\s\u200B\uFE0F]/g, '').toLowerCase().slice(0, 100);
+}
+
+/** 注意点の入力を整える。空なら消す扱い。 */
+export function cleanNote(input) {
+  const name = clean(input?.name).slice(0, 100);
+  const key = placeKey(name);
+  if (!key) return { error: '配送先の名前がありません。' };
+  const text = String(input?.text ?? '').replace(/\r/g, '').split('\n').map((l) => l.trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (text.length > 500) return { error: '注意点は 500 文字までにしてください。' };
+  return { note: { key, name, text } };
+}
+
+/** 配送先に注意点を付ける。 */
+export function attachNotes(stops, notes) {
+  const byKey = new Map((notes ?? []).filter((n) => n?.key && n?.text).map((n) => [n.key, n]));
+  return (stops ?? []).map((s) => {
+    const n = byKey.get(placeKey(s.name));
+    return n ? { ...s, caution: n.text, cautionBy: n.by, cautionAt: n.at } : { ...s, caution: '' };
+  });
+}
+
 /* ---------- Google マップ ---------- */
 
 /** 地図で探しやすいよう、〒番号を外す。 */

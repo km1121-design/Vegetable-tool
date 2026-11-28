@@ -12,3 +12,6 @@ directory = "./public"
 binding = "ASSETS"
 # /api/ は必ず worker.js で受ける（静的ファイルより先に）
 run_worker_first = ["/api/*"]
+
+# PR などのブランチのプレビュー（npx wrangler preview）に要る。中身は空でよい
+[previews]

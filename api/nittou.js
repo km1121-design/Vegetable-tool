@@ -9,7 +9,8 @@
  */
 
 import { requireUser } from '../src/auth/users.js';
-import { callAppsScript } from '../src/storage/appsScript.js';
+import { runOps, read, upsert } from '../src/storage/sheet.js';
+import { STOPS, PAYS, stopFromRow, payFromRow } from '../src/domain/tables.js';
 import { courseForDate, isCourse, isDate, jstNow } from '../src/domain/route.js';
 
 export default async function handler(request, response) {
@@ -23,8 +24,11 @@ export default async function handler(request, response) {
       if (all && !user.admin) return response.status(403).json({ code: 'forbidden', error: '管理者だけが使えます。' });
       const month = request.query?.month ?? jstNow().date.slice(0, 7);
       if (month && !/^\d{4}-\d{2}$/.test(month)) return response.status(400).json({ code: 'invalid', error: '月は YYYY-MM で指定してください。' });
-      const data = await callAppsScript({ action: 'payList', code: user.code, all, month });
-      const pays = (Array.isArray(data.pays) ? data.pays : []).sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+      // シート側も、管理者でなければ自分の行しか返さない（「名前」の列があるタブの約束）
+      const [list] = await runOps(user.code, [read(PAYS)]);
+      const pays = list.rows.map(payFromRow)
+        .filter((p) => (all || p.name === user.name) && (!month || p.date.slice(0, 7) === month))
+        .sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
       return response.status(200).json({ month, pays, days: pays.length, done: pays.reduce((sum, p) => sum + (Number(p.done) || 0), 0) });
     }
     if (request.method === 'POST') {
@@ -33,8 +37,27 @@ export default async function handler(request, response) {
       const date = request.body?.date;
       if (!isDate(date)) return response.status(400).json({ code: 'invalid', error: '日付が正しくありません。' });
       const course = isCourse(request.body?.course) ? request.body.course : courseForDate(date);
-      const data = await callAppsScript({ action: 'payPress', code: user.code, date, kind, time: jstNow().time, course });
-      return response.status(200).json({ pay: data.pay });
+      const id = `${date}|${user.name}`;
+      const [stopsRes, payRes] = await runOps(user.code, [read(STOPS, { 日付: date }), read(PAYS, { 日当ID: id })]);
+      const stops = stopsRes.rows.map(stopFromRow);
+      const old = payRes.rows[0];
+      if (!old && kind !== 'start') return response.status(409).json({ code: 'no_start', error: '先に「出発」を押してください。' });
+      // 件数はその日の配送タブから数える（自分が完了にした数）
+      const now = jstNow();
+      const row = {
+        日当ID: id,
+        日付: date,
+        名前: user.name,
+        コース: stops.find((s) => s.course)?.course || course,
+        予定件数: String(stops.length),
+        完了件数: String(stops.filter((s) => s.doneAt && s.doneBy === user.name).length),
+        更新日時: `${now.date} ${now.time}`,
+        ...(kind === 'start' ? { 出発: now.time } : {}),
+        ...(kind === 'end' ? { 終了: now.time } : {}),
+        ...(kind === 'cancelEnd' ? { 終了: '' } : {}),
+      };
+      await runOps(user.code, [upsert(PAYS, [row])]);
+      return response.status(200).json({ pay: payFromRow({ ...(old ?? {}), ...row }) });
     }
     return response.status(405).json({ code: 'server', error: 'GET か POST で呼び出してください。' });
   } catch (error) {

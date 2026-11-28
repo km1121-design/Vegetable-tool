@@ -21,6 +21,7 @@ export function makeSheet(name, initial = [], { maxRows = 1000 } = {}) {
     rows,
     getName: () => name,
     getLastRow: () => rows.length,
+    getLastColumn: () => rows.reduce((m, r) => Math.max(m, r.length), 0),
     getMaxRows: () => max,
     insertRowsAfter: (after, count) => { max += count; },
     setMaxRows: (n) => { max = n; },

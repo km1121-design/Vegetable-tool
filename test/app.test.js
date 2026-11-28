@@ -146,6 +146,13 @@ test('道案内のリンク（〒を外す・出発地点から10件ずつ・今
   assert.equal(new URL(route.routeLinks(addresses, { from: '' })[0].url).searchParams.get('origin'), null);
 });
 
+test('配送先のキーは空白・全角・大文字小文字のゆれをそろえる', () => {
+  assert.equal(route.placeKey('麺処かいしん 六本木店'), route.placeKey('麺処かいしん六本木店'));
+  assert.equal(route.placeKey('ＥＢＩＺＯ'), route.placeKey('EBIZO'));
+  assert.equal(route.placeKey('ztto morning'), route.placeKey('Ztto Morning'));
+  assert.notEqual(route.placeKey('バビロン 1F'), route.placeKey('バビロン 2F'));
+});
+
 test('急な追加の入力を整える', () => {
   assert.ok(route.cleanStop({ name: '', address: 'x' }).error);
   assert.ok(route.cleanStop({ name: 'x', address: ' ' }).error);
@@ -228,6 +235,53 @@ test('配送タブの行数が足りなくなっても、行を足して書き�
   assert.equal((await call(day, { token: yamada, method: 'GET', url: '/api/day?date=2026-11-24' })).data.stops.length, 4);
 });
 
+test('注意点：書いた注意点は次の日の同じ配送先にも出る（空白や全角のゆれは同じ扱い）', async () => {
+  const { tab } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const suzuki = await signIn('3333');
+  await call(day, { token: yamada, body: { action: 'save', date: '2026-11-24', items: LIST_A } });
+
+  const saved = await call(day, { token: yamada, body: { action: 'note', date: '2026-11-24', name: '見本商店 一号店', text: ' 裏口のインターホンを押す \r\n月曜は定休 ' } });
+  assert.equal(saved.status, 200);
+  const first = saved.data.stops.find((s) => s.name === '見本商店 一号店');
+  assert.equal(first.caution, '裏口のインターホンを押す\n月曜は定休');
+  assert.equal(first.cautionBy, '山田');
+  assert.match(first.cautionAt, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  assert.equal(saved.data.stops.find((s) => s.name === '見本食堂').caution, '');
+
+  // 別の日・別の人・名前の空白と全角がゆれた配送先にも出る
+  const other = makeList({ rows: [{ y: 83, name: '見本商店一号店', addr: '東京都板橋区見本町1-1-1' }] });
+  const next = await call(day, { token: suzuki, body: { action: 'save', date: '2026-11-26', items: other } });
+  assert.equal(next.data.stops[0].caution, '裏口のインターホンを押す\n月曜は定休');
+
+  // 急な追加の配送先にも出る
+  const added = await call(day, { token: suzuki, body: { action: 'add', date: '2026-11-26', stop: { id: 'add00002', name: '見本商店　一号店', address: '東京都見本' } } });
+  assert.equal(added.data.stops[1].caution, '裏口のインターホンを押す\n月曜は定休');
+
+  // 直すと上書き（行は増えない）。空にすると消える
+  await call(day, { token: suzuki, body: { action: 'note', date: '2026-11-26', name: '見本商店一号店', text: '鍵は左のポスト' } });
+  assert.equal(tab('注意点').rows.length, 2);
+  const fixed = await call(day, { token: yamada, method: 'GET', url: '/api/day?date=2026-11-24' });
+  assert.equal(fixed.data.stops[0].caution, '鍵は左のポスト');
+  assert.equal(fixed.data.stops[0].cautionBy, '鈴木');
+  const cleared = await call(day, { token: yamada, body: { action: 'note', date: '2026-11-24', name: '見本商店 一号店', text: '  ' } });
+  assert.equal(cleared.data.stops[0].caution, '');
+
+  assert.equal((await call(day, { token: yamada, body: { action: 'note', date: '2026-11-24', name: '', text: 'x' } })).status, 400);
+  assert.equal((await call(day, { token: yamada, body: { action: 'note', date: '2026-11-24', name: 'x', text: 'あ'.repeat(501) } })).status, 400);
+  assert.equal((await call(day, { body: { action: 'note', date: '2026-11-24', name: 'x', text: 'y' } })).status, 401);
+});
+
+test('シートのスクリプトが古いと、貼り直しを頼む文を返す', async () => {
+  const { context } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const real = context.doPost;
+  context.doPost = (e) => (JSON.parse(e.postData.contents).action === 'run' ? JSON.stringify({ ok: false, error: 'action' }) : real(e));
+  const res = await call(day, { token: yamada, body: { action: 'note', date: '2026-11-24', name: 'x', text: 'y' } });
+  assert.equal(res.status, 502);
+  assert.match(res.data.error, /貼り直し/);
+});
+
 test('配送の API は入力を確かめる', async () => {
   loadAppsScript(USERS);
   const yamada = await signIn('1111');
@@ -274,12 +328,43 @@ test('日当：出発と終了を押すと件数と時刻が残る。自分の�
   assert.equal((await call(nittou, { token: admin, method: 'GET', url: '/api/nittou?month=2026-10&all=1' })).data.pays.length, 0);
 });
 
-test('シート側でも、管理者でなければ全員分の日当は読めない', async () => {
+/** シートの汎用スクリプトを直接呼ぶ（API を通さない＝二重の守りのシート側を確かめる）。 */
+function runDirect(context, code, ops) {
+  return JSON.parse(context.doPost({ postData: { contents: JSON.stringify({ token: TOKEN, code, action: 'run', ops }) } }));
+}
+
+test('シート側の約束：利用者タブは読めない・書けない', () => {
   const { context } = loadAppsScript(USERS);
-  const res = JSON.parse(context.doPost({ postData: { contents: JSON.stringify({ token: TOKEN, code: '1111', action: 'payList', all: true }) } }));
-  assert.deepEqual(res, { ok: false, error: 'admin' });
-  const bad = JSON.parse(context.doPost({ postData: { contents: JSON.stringify({ token: TOKEN, code: '1111', action: 'dayGet', date: 'x' }) } }));
-  assert.equal(bad.error, 'date');
+  assert.deepEqual(runDirect(context, '1111', [{ op: 'read', tab: '利用者' }]), { ok: false, error: 'admin' });
+  assert.deepEqual(runDirect(context, '9999', [{ op: 'read', tab: '利用者' }]), { ok: false, error: 'admin' }, '管理者でも読めない');
+  assert.equal(runDirect(context, '9999', [{ op: 'upsert', tab: '利用者', header: ['名前'], rows: [{ 名前: 'x' }] }]).error, 'admin');
+  assert.equal(runDirect(context, '1111', [{ op: 'read', tab: 'a/b' }]).error, 'tab');
+});
+
+test('シート側の約束：「名前」の列があるタブは、管理者でなければ自分の行だけ', () => {
+  const { context, tab } = loadAppsScript(USERS);
+  const header = ['日当ID', '日付', '名前', '終了'];
+  runDirect(context, '9999', [{ op: 'upsert', tab: '日当', header, rows: [{ 日当ID: 'a', 日付: '2026-11-24', 名前: '鈴木' }, { 日当ID: 'b', 日付: '2026-11-24', 名前: '山田' }] }]);
+  // 読む：山田は自分の行だけ、管理者は全員分
+  assert.deepEqual(runDirect(context, '1111', [{ op: 'read', tab: '日当' }]).results[0].rows.map((r) => r.名前), ['山田']);
+  assert.equal(runDirect(context, '9999', [{ op: 'read', tab: '日当' }]).results[0].rows.length, 2);
+  // 書く：他人の行は上書きできない。名前を他人にしても自分の名前になる
+  assert.equal(runDirect(context, '1111', [{ op: 'upsert', tab: '日当', header, rows: [{ 日当ID: 'a', 終了: '18:00' }] }]).error, 'admin');
+  runDirect(context, '1111', [{ op: 'upsert', tab: '日当', header, rows: [{ 日当ID: 'c', 日付: '2026-11-25', 名前: '鈴木' }] }]);
+  assert.equal(tab('日当').rows.at(-1)[2], '山田');
+  // 置き換え：他人の行は消えない
+  runDirect(context, '1111', [{ op: 'replace', tab: '日当', header, where: { 日付: '2026-11-24' }, rows: [] }]);
+  assert.deepEqual(tab('日当').rows.slice(1).map((r) => r[0]), ['a', 'c']);
+});
+
+test('シート側：無いタブを読んでも作らない。列が足りなければ書くときに足す', () => {
+  const { context, tab } = loadAppsScript(USERS);
+  assert.deepEqual(runDirect(context, '1111', [{ op: 'read', tab: '注意点' }]).results[0].rows, []);
+  assert.equal(tab('注意点'), null);
+  runDirect(context, '1111', [{ op: 'upsert', tab: '試し', header: ['ID', 'A'], rows: [{ ID: 'x1', A: '1' }] }]);
+  runDirect(context, '1111', [{ op: 'upsert', tab: '試し', header: ['ID', 'A', 'B'], rows: [{ ID: 'x1', B: '2' }] }]);
+  assert.deepEqual(tab('試し').rows, [['ID', 'A', 'B'], ['x1', '1', '2']]);
+  assert.equal(runDirect(context, '1111', [{ op: 'upsert', tab: '試し', header: ['ID'], rows: [{ ID: 'y' }, { ID: 'y' }] }]).error, 'id');
 });
 
 test('通行証なし・改ざん・停止後は通らない', async () => {
