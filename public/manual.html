@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>使い方 | 縁 野菜配送</title>
+</head>
+<body>
+<style>
+/* レイアウト: スマホで上から読む1列。1日の流れを番号つきの段に、画面のボタン名はアプリと同じ形のチップで示す */
+:root {
+  --bg: #f6f7f9; --card: #ffffff; --fg: #1d2330; --muted: #5d6676; --line: #dde1e7;
+  --accent: #1f6feb; --good: #2e7d32; --warn-bg: #fff5e0; --warn: #8a5a00;
+  --font: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #14171c; --card: #1d2128; --fg: #e7eaf0; --muted: #9aa3b2; --line: #313844;
+  --accent: #5b9dff; --good: #5cb860; --warn-bg: #352a12; --warn: #f0c46a; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #14171c; --card: #1d2128; --fg: #e7eaf0; --muted: #9aa3b2; --line: #313844;
+  --accent: #5b9dff; --good: #5cb860; --warn-bg: #352a12; --warn: #f0c46a; color-scheme: dark }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.75 var(--font); }
+.m { max-width: 640px; margin: 0 auto; padding-block: 20px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 16px; }
+.m h1 { font-size: 22px; line-height: 1.4; margin: 0; text-wrap: balance; }
+.m h2 { font-size: 18px; line-height: 1.4; margin: 0; text-wrap: balance; }
+.m p { margin: 0; }
+.sub { color: var(--muted); font-size: 14px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 10px; min-width: 0; }
+.step { display: grid; grid-template-columns: 32px 1fr; gap: 4px 12px; align-items: start; }
+.step .n { grid-row: span 2; width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: var(--card); font-weight: 700; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+.step > div { min-width: 0; display: grid; gap: 8px; }
+ul.pts { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+.chip { display: inline-block; font-size: 14px; font-weight: 700; padding: 0 10px; border-radius: 6px; line-height: 1.8; white-space: nowrap; }
+.chip.blue { background: var(--accent); color: var(--card); }
+.chip.green { background: var(--good); color: var(--card); }
+.chip.line { border: 1px solid var(--accent); color: var(--accent); }
+.note { background: var(--warn-bg); color: var(--fg); border-left: 3px solid var(--warn); padding: 10px 12px; font-size: 14px; border-radius: 0 8px 8px 0; }
+.url { font-weight: 700; color: var(--accent); overflow-wrap: anywhere; }
+.qa { display: grid; gap: 12px; }
+.qa dt { font-weight: 700; }
+.qa dd { margin: 2px 0 0; color: var(--fg); }
+.back { font-size: 14px; color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+
+<main class="m">
+  <header style="display:grid;gap:6px">
+    <h1>縁 野菜配送アプリの使い方</h1>
+    <p class="sub">ドライバー用。スマホで開いて、上から順に使ってください。</p>
+  </header>
+
+  <section class="card">
+    <h2>はじめに（1回だけ）</h2>
+    <p>アプリはこの URL です。</p>
+    <p class="url">https://enishi-haisou.bar-app-server.workers.dev</p>
+    <ul class="pts">
+      <li>Safari や Chrome で開き、「ホーム画面に追加」しておくとすぐ開けます。</li>
+      <li>利用コード（6けたの数字）は事務所から1人ずつ伝えます。入れて <span class="chip blue">はじめる</span> を押すと、次からは入れなくても開けます。</li>
+    </ul>
+    <p class="note">利用コードは自分だけのものです。ほかの人に教えたり、LINE のグループに書いたりしないでください。</p>
+  </section>
+
+  <section class="card">
+    <h2>毎日の流れ</h2>
+
+    <div class="step"><span class="n">1</span><h2>日付とコースを確かめる</h2>
+      <div><p>いちばん上の「配送日」が今日になっているか見ます。コースは曜日で自動で選ばれます。</p>
+        <ul class="pts"><li>水曜は「水曜コース」、日曜は「日曜コース」、ほかの日は「コース表」</li></ul></div></div>
+
+    <div class="step"><span class="n">2</span><h2>配送リスト（PDF）を読み込む</h2>
+      <div><p>LINE などで届いたその日の PDF を、いったんスマホに保存します。画面の下のほうの「配送リストを読み込む」で <span class="chip line">ファイルを選択</span> を押し、その PDF を選びます。</p>
+        <ul class="pts">
+          <li>「○件を読み取りました」と出たら、下の一覧で中身を確かめます。</li>
+          <li>✔ が付いている行があれば、✔ の行だけが並びます。✔ が無いリスト（水曜・日曜）は全部が並びます。</li>
+          <li>よければ <span class="chip blue">この内容でこの日の配送先にする</span> を押します。</li>
+        </ul></div></div>
+
+    <div class="step"><span class="n">3</span><h2>出発するときに「出発」</h2>
+      <div><p>積み込みが終わって出るときに <span class="chip green">出発</span> を押します。押した時刻が記録されます。</p></div></div>
+
+    <div class="step"><span class="n">4</span><h2>1件ずつ配る</h2>
+      <div><p>配送先は配る順に、番号つきで並んでいます。</p>
+        <ul class="pts">
+          <li>灰色の枠の中は備考です（時間、置き場所、キーボックスなど）。着く前に読んでください。</li>
+          <li><span class="chip line">道案内</span> を押すと、今いる場所からその店までを Google マップが案内します。</li>
+          <li>届けたら <span class="chip green">完了</span> を押します。完了した店は薄い色になります。</li>
+          <li>上の <span class="chip line">今いる場所から残りを道案内</span> を使うと、残りの店をまとめて順に案内します。</li>
+        </ul></div></div>
+
+    <div class="step"><span class="n">5</span><h2>急に増えたときは「急な追加」</h2>
+      <div><p>リストに無い店に頼まれたときは、画面の下の「急な追加」に会社名と住所（あれば備考）を入れて <span class="chip blue">追加する</span> を押します。</p>
+        <ul class="pts"><li>「何番の次に入れるか」に番号を入れると、その次に入ります。空のままなら最後です。</li></ul></div></div>
+
+    <div class="step"><span class="n">6</span><h2>全部終わったら「終了」</h2>
+      <div><p>戻ったら <span class="chip blue">終了</span> を押します。終了の時刻と、完了にした件数が日当として記録されます。</p>
+        <ul class="pts"><li>画面のいちばん下の「日当」で、自分のその月の記録が見られます。</li></ul></div></div>
+  </section>
+
+  <section class="card">
+    <h2>こんなときは</h2>
+    <dl class="qa">
+      <div><dt>間違えて「完了」を押した</dt><dd>その店の「完了 ○:○○（戻す）」を押すと、取り消せます。</dd></div>
+      <div><dt>違う PDF を読み込んだ</dt><dd>正しい PDF を選び直して、もう一度保存してください。すでに完了にした店と、急な追加をした店はそのまま残ります。</dd></div>
+      <div><dt>「PDF から文字を読み取れませんでした」と出る</dt><dd>写真やスキャンした PDF は読めません。元の PDF をもらってください。</dd></div>
+      <div><dt>「終了」を押し忘れた</dt><dd>気づいた時点で押してください。時刻が違うときは事務所に伝えてください。</dd></div>
+      <div><dt>利用コードを聞かれた・使えなくなった</dt><dd>事務所に連絡してください。コードを変えると、すぐ新しいコードで入れます。</dd></div>
+      <div><dt>電波が弱くて動かない</dt><dd>電波の良いところで、画面を下に引っぱって読み込み直してください。押したボタンが記録されたかは、完了の色や時刻で確かめられます。</dd></div>
+    </dl>
+  </section>
+
+  <p class="note">画面写真を人に送るときは、備考のキーボックスの番号や暗証番号が写らないようにしてください。</p>
+  <p><a class="back" href="/">← アプリに戻る</a></p>
+</main>
+
+</body>
+</html>
