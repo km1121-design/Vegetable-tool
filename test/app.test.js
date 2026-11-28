@@ -316,6 +316,8 @@ test('日当：出発と終了を押すと件数と時刻が残る。自分の�
   assert.equal(end.data.pay.course, 'コース表');
   assert.match(end.data.pay.end, /^\d{2}:\d{2}$/);
   assert.equal(end.data.pay.start, start.data.pay.start, '終了を押しても出発の時刻は変わらない');
+  const again = await call(nittou, { token: yamada, body: { kind: 'start', date } });
+  assert.equal(again.data.pay.start, start.data.pay.start, '2便の出発を押しても、最初の出発の時刻は変わらない');
 
   await call(nittou, { token: suzuki, body: { kind: 'start', date: '2026-11-25' } });
 

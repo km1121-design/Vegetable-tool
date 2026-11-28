@@ -52,7 +52,8 @@ export default async function handler(request, response) {
         予定件数: String(stops.length),
         完了件数: String(stops.filter((s) => s.doneAt && s.doneBy === user.name).length),
         更新日時: `${now.date} ${now.time}`,
-        ...(kind === 'start' ? { 出発: now.time } : {}),
+        // 出発は最初に押した時刻を残す（2便の出発で上書きしない。日当は1日1行）
+        ...(kind === 'start' && !old?.['出発'] ? { 出発: now.time } : {}),
         ...(kind === 'end' ? { 終了: now.time } : {}),
         ...(kind === 'cancelEnd' ? { 終了: '' } : {}),
       };
