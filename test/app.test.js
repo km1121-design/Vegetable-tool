@@ -282,6 +282,30 @@ test('シートのスクリプトが古いと、貼り直しを頼む文を返�
   assert.match(res.data.error, /貼り直し/);
 });
 
+test('まとめて完了：選んだ配送先を1回で完了にする', async () => {
+  const { tab } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const date = '2026-11-24';
+  const saved = await call(day, { token: yamada, body: { action: 'save', date, items: LIST_A } });
+  const [a, b, c] = saved.data.stops;
+  const res = await call(day, { token: yamada, body: { action: 'doneMany', date, ids: [a.id, c.id, a.id] } });
+  assert.equal(res.status, 200);
+  assert.equal(res.data.missing, 0);
+  assert.deepEqual(res.data.stops.map((s) => Boolean(s.doneAt)), [true, false, true, false]);
+  assert.equal(res.data.stops[2].doneBy, '山田');
+  assert.equal(tab('配送').rows.length, 1 + 4, '行は増えない');
+
+  // 見つからない ID が混ざっても、見つかった分は完了にして数を返す
+  const partial = await call(day, { token: yamada, body: { action: 'doneMany', date, ids: [b.id, 'nothere1'] } });
+  assert.equal(partial.data.missing, 1);
+  assert.equal(partial.data.stops[1].doneAt !== '', true);
+  // ほかの日の ID は完了にしない
+  assert.equal((await call(day, { token: yamada, body: { action: 'doneMany', date: '2026-11-25', ids: [a.id] } })).status, 404);
+  assert.equal((await call(day, { token: yamada, body: { action: 'doneMany', date, ids: [] } })).status, 400);
+  assert.equal((await call(day, { token: yamada, body: { action: 'doneMany', date, ids: ['bad id!'] } })).status, 400);
+  assert.equal((await call(day, { token: yamada, body: { action: 'doneMany', date, ids: Array.from({ length: 51 }, (u, i) => `id${100000 + i}`) } })).status, 400);
+});
+
 test('配送の API は入力を確かめる', async () => {
   loadAppsScript(USERS);
   const yamada = await signIn('1111');

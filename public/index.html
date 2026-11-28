@@ -31,11 +31,11 @@
   .row > * { flex: 1 1 0; min-width: 0; }
   .muted { color: var(--muted); font-size: 14px; }
   .big { font-size: 18px; font-weight: 700; }
-  .stop { display: block; border-top: 1px solid var(--line); padding: 12px 0; }
+  .stop { display: block; border-top: 1px solid var(--line); padding: 12px 6px 12px 0; }
   .stop.done { opacity: .55; }
   .stop .head { display: flex; gap: 8px; align-items: baseline; }
   .stop .no { min-width: 2em; font-weight: 700; color: var(--accent); }
-  .stop .name { font-weight: 700; flex: 1; overflow-wrap: anywhere; }
+  .stop .name { font-weight: 700; flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .tag { font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; color: var(--muted); white-space: nowrap; }
   .stop .addr { font-size: 14px; color: var(--muted); margin: 2px 0 0 2.5em; overflow-wrap: anywhere; }
   .stop .note { font-size: 14px; white-space: pre-wrap; margin: 4px 0 0 2.5em; padding: 6px 8px; background: var(--bg); border-radius: 6px; overflow-wrap: anywhere; }
@@ -51,7 +51,16 @@
   a.btn.line { margin-top: 12px; }
   #payRow > a.depart { flex: 1 1 40%; }
   #payRow > #endBtn { flex: 1 1 25%; min-width: 6em; }
-  a.btn { display: inline-block; font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); text-decoration: none; }
+  .pick { flex: none; display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); margin: 0; white-space: nowrap; }
+  .pick input { width: auto; margin: 0; padding: 0; }
+  .stop.picked { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+  #bulkBar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; gap: 8px; align-items: center;
+    background: var(--card); border-top: 1px solid var(--line);
+    padding: 10px max(16px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+  #bulkBar > * { margin-top: 0; }
+  #bulkBar > a { flex: 1; text-align: center; }
+  main { padding-bottom: 96px; }
+  a.btn { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); text-decoration: none; }
   .links { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
   th, td { text-align: left; padding: 6px 4px; border-top: 1px solid var(--line); }
@@ -119,6 +128,10 @@
       <p class="total" id="payTotal"></p>
       <table><thead><tr><th>日付</th><th id="nameHead" hidden>名前</th><th>コース</th><th>件数</th><th>出発</th><th>終了</th></tr></thead><tbody id="payList"></tbody></table>
     </section>
+  </div>
+  <div id="bulkBar" hidden>
+    <a id="bulkDone" class="btn good" href="https://line.me/R/share" target="_blank" rel="noopener">完了 → LINE</a>
+    <button id="bulkClear" class="sub">やめる</button>
   </div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
@@ -203,7 +216,18 @@
       const head = el('div', { className: 'head' }, el('span', { className: 'no', textContent: s.no }), el('span', { className: 'name', textContent: s.name }));
       if (s.run) head.append(el('span', { className: 'tag', textContent: s.run }));
       if (s.added) head.append(el('span', { className: 'tag', textContent: '追加' }));
-      const box = el('div', { className: `stop${s.doneAt ? ' done' : ''}` }, head, el('div', { className: 'addr', textContent: s.address }));
+      const box = el('div', { className: `stop${s.doneAt ? ' done' : ''}${picked.has(s.id) ? ' picked' : ''}` }, head, el('div', { className: 'addr', textContent: s.address }));
+      // まとめて完了：まだ完了していない配送先は「選ぶ」で選べる
+      if (!s.doneAt && !pendingDone.has(s.id)) {
+        const check = el('input', { type: 'checkbox', checked: picked.has(s.id) });
+        check.setAttribute('aria-label', `${s.name}をまとめて完了に選ぶ`);
+        check.onchange = () => {
+          if (check.checked) picked.add(s.id); else picked.delete(s.id);
+          box.classList.toggle('picked', check.checked);
+          renderBulk();
+        };
+        head.append(el('label', { className: 'pick' }, check, '選ぶ'));
+      }
       if (s.note) box.append(el('div', { className: 'note', textContent: s.note }));
       if (s.caution) {
         box.append(el('div', { className: 'caution' }, el('b', { textContent: '注意点（次回も表示）' }), s.caution,
@@ -226,6 +250,9 @@
       box.append(el('div', { className: 'acts' }, el('a', { className: 'btn', href: s.mapUrl, target: '_blank', rel: 'noopener', textContent: '道案内' }), doneBtn));
       return box;
     }));
+    // 完了になった・消えた配送先は選んだものから外す
+    for (const id of [...picked]) if (!data.stops.some((s) => s.id === id && !s.doneAt)) picked.delete(id);
+    renderBulk();
   }
 
   function editNote(stop, box, opener) {
@@ -256,11 +283,36 @@
   const lineUrl = (text) => `https://line.me/R/share?text=${encodeURIComponent(text)}`;
   /** 完了の報告：「あぶる 板橋店　3/8」（何件目が終わったか／その日の全件数）。 */
   function doneReport(stop) {
-    // 1便・2便のある日は、その便の中で数える（出発の「1便出発します（7件）」と合うように）
-    const scope = runScope(stop);
-    // 記録の途中（まだシートから返ってきていない）の完了も数に入れる
-    const done = scope.filter((s) => s.id !== stop.id && (s.doneAt || pendingDone.has(s.id))).length + 1;
-    return `${stop.name}　${done}/${scope.length}`;
+    return doneLines([stop]).join('\n');
+  }
+  /**
+   * 完了の報告の行（1件1行「店名　3/8」）。いくつかまとめて完了にするときは、リストの順に番号を続ける。
+   * 1便・2便のある日は、その便の中で数える（出発の「1便出発します（7件）」と合うように）。
+   * 記録の途中（まだシートから返ってきていない）の完了も数に入れる。
+   */
+  function doneLines(targets) {
+    const ids = new Set(targets.map((s) => s.id));
+    const order = (day ? day.stops : []).filter((s) => ids.has(s.id));
+    const added = new Map();
+    return order.map((stop) => {
+      const scope = runScope(stop);
+      const key = scope[0]?.id ?? '';
+      const base = scope.filter((s) => !ids.has(s.id) && (s.doneAt || pendingDone.has(s.id))).length;
+      const n = (added.get(key) ?? 0) + 1;
+      added.set(key, n);
+      return `${stop.name}　${base + n}/${scope.length}`;
+    });
+  }
+  /** まとめて完了に選んだ配送先の ID。 */
+  const picked = new Set();
+  function pickedStops() {
+    return (day ? day.stops : []).filter((s) => picked.has(s.id) && !s.doneAt && !pendingDone.has(s.id));
+  }
+  function renderBulk() {
+    const list = pickedStops();
+    $('bulkBar').hidden = list.length === 0;
+    $('bulkDone').textContent = `選んだ ${list.length}件を完了 → LINE`;
+    $('bulkDone').href = list.length ? lineUrl(doneLines(list).join('\n')) : 'https://line.me/R/share';
   }
   /** その配送先と同じ便の配送先（便の無い日は全部）。便の無い配送先（急な追加）は最後の便に入れる。 */
   function runScope(stop) {
@@ -426,6 +478,29 @@
   }
   $('endBtn').onclick = () => press('end');
 
+  $('bulkDone').onclick = async (event) => {
+    const list = pickedStops();
+    if (!list.length) { event.preventDefault(); return; }
+    // 文面は押したその時に作る。LINE を開く（リンクの既定の動き）のは止めない
+    $('bulkDone').href = lineUrl(doneLines(list).join('\n'));
+    const ids = list.map((s) => s.id);
+    ids.forEach((id) => { pendingDone.add(id); picked.delete(id); });
+    // 画面の描き直しは、LINE を開いたあと（いま描き直すとリンクの文面が消えてしまう）
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    showDay(day);
+    try {
+      const data = await api('day', { method: 'POST', body: { action: 'doneMany', date: day.date, ids } });
+      ids.forEach((id) => pendingDone.delete(id));
+      showDay(data);
+      if (data.missing) say('dayMsg', `${data.missing}件は見つからず、完了にできませんでした。画面を読み込み直して確かめてください。`, true);
+    } catch (error) {
+      ids.forEach((id) => pendingDone.delete(id));
+      showDay(day);
+      say('dayMsg', `${error.message}（選んだ ${ids.length}件の完了は記録されていません。もう一度選んで押してください）`, true);
+    }
+  };
+  $('bulkClear').onclick = () => { picked.clear(); showDay(day); };
+
   async function loadPay() {
     try {
       const data = await api(`nittou?month=${encodeURIComponent($('month').value)}${showAll ? '&all=1' : ''}`);
@@ -448,7 +523,8 @@
     loadPay();
   };
   $('month').onchange = loadPay;
-  $('date').onchange = () => { $('course').replaceChildren(); say('payMsg', ''); loadDay(); };
+  $('date').onchange = () => {
+    picked.clear(); $('course').replaceChildren(); say('payMsg', ''); loadDay(); };
   $('logout').onclick = logout;
 
   $('loginBtn').onclick = async () => {
