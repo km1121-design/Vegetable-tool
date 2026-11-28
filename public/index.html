@@ -210,7 +210,7 @@
       const noteBtn = el('button', { className: 'link', textContent: s.caution ? '注意点を直す' : '注意点を書く' });
       noteBtn.onclick = () => editNote(s, box, noteBtn);
       box.append(noteBtn);
-      // 未完了は「完了 → LINE」（押すと記録して、LINE に「【縁】店名　3/8」を入れて開く）。完了済みは取り消し
+      // 未完了は「完了 → LINE」（押すと記録して、LINE に「店名　3/8」を入れて開く）。完了済みは取り消し
       const doneBtn = s.doneAt
         ? el('button', { className: 'sub', textContent: `完了 ${s.doneAt}（戻す）` })
         : el('a', { className: 'btn good', href: lineUrl(doneReport(s)), target: '_blank', rel: 'noopener', textContent: '完了 → LINE' });
@@ -246,16 +246,16 @@
   /* ---------- LINE への報告（LINE の送信画面を、文面を入れた状態で開く。送り先は本人が選ぶ） ---------- */
 
   const lineUrl = (text) => `https://line.me/R/share?text=${encodeURIComponent(text)}`;
-  /** 完了の報告：「【縁】あぶる 板橋店　3/8」（何件目が終わったか／その日の全件数）。 */
+  /** 完了の報告：「あぶる 板橋店　3/8」（何件目が終わったか／その日の全件数）。 */
   function doneReport(stop) {
     const list = day ? day.stops : [];
     const done = list.filter((s) => s.doneAt).length + 1;
-    return `【縁】${stop.name}　${done}/${list.length}`;
+    return `${stop.name}　${done}/${list.length}`;
   }
-  /** 出発の報告：「【縁・コース表】出発（8件）」。 */
+  /** 出発の報告：「【コース表】出発（8件）」。 */
   function departReport() {
     const count = day ? day.stops.length : 0;
-    return `【縁・${$('course').value}】出発（${count}件）`;
+    return `【${$('course').value}】出発（${count}件）`;
   }
 
   async function markDone(stop, button) {
