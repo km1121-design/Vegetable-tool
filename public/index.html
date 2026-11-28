@@ -49,6 +49,8 @@
   button.link { background: transparent; color: var(--accent); padding: 2px 0; margin: 4px 0 0 2.5em; font-size: 14px; }
   a.btn.good { background: #2e7d32; border-color: #2e7d32; color: #fff; text-align: center; }
   a.btn.line { margin-top: 12px; }
+  #payRow > a.depart { flex: 1 1 40%; }
+  #payRow > #endBtn { flex: 1 1 25%; min-width: 6em; }
   a.btn { display: inline-block; font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); text-decoration: none; }
   .links { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -77,8 +79,7 @@
         <div><label for="course">コース</label><select id="course"></select></div>
       </div>
       <p class="muted" id="departure"></p>
-      <div class="row">
-        <a id="startBtn" class="btn good line" href="https://line.me/R/share" target="_blank" rel="noopener">出発 → LINE</a>
+      <div class="row" id="payRow">
         <button id="endBtn">終了</button>
       </div>
       <p class="msg" id="payMsg"></p>
@@ -186,6 +187,7 @@
     if (!course.options.length) course.append(...data.courses.map((c) => el('option', { value: c, textContent: c })));
     course.value = data.course;
     $('departure').textContent = `出発地点：${data.departure}`;
+    renderDepart();
     const done = data.stops.filter((s) => s.doneAt).length;
     $('progress').textContent = data.stops.length ? `完了 ${done} / ${data.stops.length} 件` : '';
     if (!data.stops.length) say('dayMsg', 'この日の配送先はまだありません。下の「配送リストを読み込む」から PDF を選んでください。');
@@ -252,10 +254,37 @@
     const done = list.filter((s) => s.doneAt).length + 1;
     return `${stop.name}　${done}/${list.length}`;
   }
-  /** 出発の報告：「【コース表】出発（8件）」。 */
-  function departReport() {
-    const count = day ? day.stops.length : 0;
-    return `【${$('course').value}】出発（${count}件）`;
+  /**
+   * 出発のボタンの組。便の無いコースは1つ（「出発します（32件）」）、
+   * 1便・2便のあるコースは、その日のリストに出てくる便ごと（「1便出発します（7件）」）。
+   * 便の無い配送先（急な追加など）は、最後の便に数える。
+   */
+  function departGroups() {
+    const list = day ? day.stops : [];
+    const runs = [...new Set(list.map((s) => s.run).filter(Boolean))];
+    if (!runs.length) return [{ label: '', count: list.length }];
+    return runs.map((run, i) => ({
+      label: run,
+      count: list.filter((s) => s.run === run || (!s.run && i === runs.length - 1)).length,
+    }));
+  }
+  const departReport = (g) => `${g.label}出発します（${g.count}件）`;
+
+  function renderDepart() {
+    const row = $('payRow');
+    row.querySelectorAll('a.depart').forEach((a) => a.remove());
+    for (const g of departGroups()) {
+      const a = el('a', { className: 'btn good line depart', href: lineUrl(departReport(g)), target: '_blank', rel: 'noopener', textContent: `${g.label}出発 → LINE` });
+      a.onclick = (event) => {
+        if (!day || !day.stops.length) {
+          event.preventDefault();
+          say('payMsg', '先に配送リストを読み込んでください。', true);
+          return;
+        }
+        press('start');
+      };
+      row.insertBefore(a, $('endBtn'));
+    }
   }
 
   async function markDone(stop, button) {
@@ -367,16 +396,6 @@
       say('payMsg', error.message, true);
     }
   }
-  $('startBtn').onclick = (event) => {
-    if (!day || !day.stops.length) {
-      event.preventDefault();
-      say('payMsg', '先に配送リストを読み込んでください。', true);
-      return;
-    }
-    // 押した時点の件数・コースで文面を作ってから LINE を開き、出発を記録する
-    $('startBtn').href = lineUrl(departReport());
-    press('start');
-  };
   $('endBtn').onclick = () => press('end');
 
   async function loadPay() {
