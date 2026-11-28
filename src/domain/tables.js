@@ -1,0 +1,69 @@
+/**
+ * シートのタブと列（ここが正）。シートの汎用スクリプトは、書くときに足りない列を自動で足す。
+ * 1列目は ID（同じ ID は上書き）。「名前」の列があるタブは、管理者でなければ自分の行だけ読める・書ける。
+ */
+
+export const STOPS = {
+  tab: '配送',
+  header: ['配送ID', '日付', 'コース', '順番', '便', '会社名', '住所', '備考', '追加', '完了時刻', '完了者'],
+};
+
+export const PAYS = {
+  tab: '日当',
+  header: ['日当ID', '日付', '名前', 'コース', '予定件数', '完了件数', '出発', '終了', '更新日時'],
+};
+
+export const NOTES = {
+  tab: '注意点',
+  header: ['配送先キー', '会社名', '注意点', '更新者', '更新日時'],
+};
+
+/** シートの行（{列名: 文字}）→ 画面に返す配送先。 */
+export function stopFromRow(r) {
+  return {
+    id: String(r['配送ID'] ?? ''),
+    date: String(r['日付'] ?? ''),
+    course: String(r['コース'] ?? ''),
+    order: Number(r['順番']) || 0,
+    run: String(r['便'] ?? ''),
+    name: String(r['会社名'] ?? ''),
+    address: String(r['住所'] ?? ''),
+    note: String(r['備考'] ?? ''),
+    added: String(r['追加'] ?? '') === '追加',
+    doneAt: String(r['完了時刻'] ?? ''),
+    doneBy: String(r['完了者'] ?? ''),
+  };
+}
+
+/** 配送先 → シートの行。 */
+export function stopToRow(s, date) {
+  return {
+    配送ID: s.id,
+    日付: date,
+    コース: s.course ?? '',
+    順番: String(s.order ?? ''),
+    便: s.run ?? '',
+    会社名: s.name ?? '',
+    住所: s.address ?? '',
+    備考: s.note ?? '',
+    追加: s.added ? '追加' : '',
+    完了時刻: s.doneAt ?? '',
+    完了者: s.doneBy ?? '',
+  };
+}
+
+export function noteFromRow(r) {
+  return { key: String(r['配送先キー'] ?? ''), name: String(r['会社名'] ?? ''), text: String(r['注意点'] ?? ''), by: String(r['更新者'] ?? ''), at: String(r['更新日時'] ?? '') };
+}
+
+export function payFromRow(r) {
+  return {
+    date: String(r['日付'] ?? ''),
+    name: String(r['名前'] ?? ''),
+    course: String(r['コース'] ?? ''),
+    planned: Number(r['予定件数']) || 0,
+    done: Number(r['完了件数']) || 0,
+    start: String(r['出発'] ?? ''),
+    end: String(r['終了'] ?? ''),
+  };
+}

@@ -8,11 +8,14 @@
  *   POST {action:'done', date, id, done}          … 完了にする・戻す（時刻はサーバーの日本時間）
  *   POST {action:'note', date, name, text}        … 配送先の注意点を書く・直す（空で消す）。次の日以降も同じ配送先に出る
  *
- * 読み取りは src/domain/route.js の決まった計算で行う（AI は使わない）。
+ * 読み取りは src/domain/route.js、その日の組み立ては src/domain/day.js の決まった計算で行う（AI は使わない）。
+ * シートには汎用の読み書き（src/storage/sheet.js）だけを頼む。
  */
 
 import { requireUser } from '../src/auth/users.js';
-import { callAppsScript } from '../src/storage/appsScript.js';
+import { runOps, read, upsert, replace } from '../src/storage/sheet.js';
+import { STOPS, NOTES, stopFromRow, stopToRow, noteFromRow } from '../src/domain/tables.js';
+import { mergeLoaded, insertStop, newStopId } from '../src/domain/day.js';
 import {
   DEPARTURE, COURSES, courseForDate, isCourse, isDate, jstNow,
   parseListItems, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
@@ -38,7 +41,22 @@ function withLinks(date, stops, notes) {
   };
 }
 
-const newId = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+const ID_RE = /^[A-Za-z0-9_-]{6,40}$/;
+
+/** その日の配送先と注意点を読む op（書き込みの後ろに付けて、1回の呼び出しで最新を返す）。 */
+const dayReads = (date) => [read(STOPS, { 日付: date }), read(NOTES)];
+
+/** runOps の結果の最後の2つ（配送・注意点）から、画面に返す形を作る。 */
+function dayFrom(date, results) {
+  const [stops, notes] = results.slice(-2);
+  const list = stops.rows.map(stopFromRow).sort((a, b) => a.order - b.order);
+  return withLinks(date, list, notes.rows.map(noteFromRow).filter((n) => n.text));
+}
+
+async function readDay(code, date) {
+  const results = await runOps(code, dayReads(date));
+  return { results, stops: results[0].rows.map(stopFromRow).sort((a, b) => a.order - b.order) };
+}
 
 export default async function handler(request, response) {
   response.setHeader('Cache-Control', 'no-store');
@@ -49,8 +67,8 @@ export default async function handler(request, response) {
     if (request.method === 'GET') {
       const date = request.query?.date || jstNow().date;
       if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
-      const data = await callAppsScript({ action: 'dayGet', code: user.code, date });
-      return response.status(200).json(withLinks(date, data.stops, data.notes));
+      const { results } = await readDay(user.code, date);
+      return response.status(200).json(dayFrom(date, results));
     }
     if (request.method !== 'POST') return fail(response, 405, 'GET か POST で呼び出してください。');
 
@@ -69,9 +87,10 @@ export default async function handler(request, response) {
       const date = body.date;
       if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
       const course = isCourse(body.course) ? body.course : courseForDate(date);
-      const stops = picked.map(({ run, name, address, note }) => ({ run, name, address, note }));
-      const data = await callAppsScript({ action: 'daySave', code: user.code, date, course, stops });
-      return response.status(200).json(withLinks(date, data.stops, data.notes));
+      const { stops: old } = await readDay(user.code, date);
+      const next = mergeLoaded(old, picked, { course });
+      const results = await runOps(user.code, [replace(STOPS, { 日付: date }, next.map((s) => stopToRow(s, date))), ...dayReads(date)]);
+      return response.status(200).json(dayFrom(date, results));
     }
 
     if (action === 'add') {
@@ -81,20 +100,25 @@ export default async function handler(request, response) {
       if (error) return fail(response, 400, error);
       const after = body.after === '' || body.after === null || body.after === undefined ? '' : Number(body.after);
       if (after !== '' && (!Number.isInteger(after) || after < 0)) return fail(response, 400, '入れる位置は数字で入れてください。');
-      const id = /^[A-Za-z0-9_-]{6,40}$/.test(String(body.stop?.id ?? '')) ? String(body.stop.id) : newId();
+      const id = ID_RE.test(String(body.stop?.id ?? '')) ? String(body.stop.id) : newStopId();
       const course = isCourse(body.course) ? body.course : courseForDate(date);
-      const data = await callAppsScript({ action: 'dayAdd', code: user.code, date, course, stop: { ...stop, id }, after });
-      return response.status(200).json(withLinks(date, data.stops, data.notes));
+      const read1 = await readDay(user.code, date);
+      const next = insertStop(read1.stops, { ...stop, id }, { after, course });
+      if (!next) return response.status(200).json(dayFrom(date, read1.results));
+      const results = await runOps(user.code, [replace(STOPS, { 日付: date }, next.map((s) => stopToRow(s, date))), ...dayReads(date)]);
+      return response.status(200).json(dayFrom(date, results));
     }
 
     if (action === 'done') {
       const date = body.date;
       if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
       const id = String(body.id ?? '');
-      if (!/^[A-Za-z0-9_-]{6,40}$/.test(id)) return fail(response, 400, '配送先の指定が正しくありません。');
-      const time = body.done === false ? '' : jstNow().time;
-      const data = await callAppsScript({ action: 'dayDone', code: user.code, date, id, time });
-      return response.status(200).json(withLinks(date, data.stops, data.notes));
+      if (!ID_RE.test(id)) return fail(response, 400, '配送先の指定が正しくありません。');
+      const done = body.done !== false;
+      const row = { 配送ID: id, 完了時刻: done ? jstNow().time : '', 完了者: done ? user.name : '' };
+      const results = await runOps(user.code, [upsert(STOPS, [row], { where: { 日付: date }, onlyExisting: true }), ...dayReads(date)]);
+      if (!results[0].updated) return fail(response, 404, 'その配送先が見つかりません。画面を読み込み直してください。');
+      return response.status(200).json(dayFrom(date, results));
     }
 
     if (action === 'note') {
@@ -103,8 +127,9 @@ export default async function handler(request, response) {
       const { note, error } = cleanNote(body);
       if (error) return fail(response, 400, error);
       const now = jstNow();
-      const data = await callAppsScript({ action: 'noteSave', code: user.code, date, ...note, at: `${now.date} ${now.time}` });
-      return response.status(200).json(withLinks(date, data.stops, data.notes));
+      const row = { 配送先キー: note.key, 会社名: note.name, 注意点: note.text, 更新者: note.text ? user.name : '', 更新日時: note.text ? `${now.date} ${now.time}` : '' };
+      const results = await runOps(user.code, [upsert(NOTES, [row]), ...dayReads(date)]);
+      return response.status(200).json(dayFrom(date, results));
     }
 
     return fail(response, 400, '操作の指定が正しくありません。');
