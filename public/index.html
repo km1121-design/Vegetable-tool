@@ -215,8 +215,14 @@
       // 未完了は「完了 → LINE」（押すと記録して、LINE に「店名　3/8」を入れて開く）。完了済みは取り消し
       const doneBtn = s.doneAt
         ? el('button', { className: 'sub', textContent: `完了 ${s.doneAt}（戻す）` })
-        : el('a', { className: 'btn good', href: lineUrl(doneReport(s)), target: '_blank', rel: 'noopener', textContent: '完了 → LINE' });
-      doneBtn.onclick = () => { markDone(s, doneBtn); };
+        : pendingDone.has(s.id)
+          ? el('button', { className: 'sub', disabled: true, textContent: '記録しています…' })
+          : el('a', { className: 'btn good', href: lineUrl(doneReport(s)), target: '_blank', rel: 'noopener', textContent: '完了 → LINE' });
+      doneBtn.onclick = () => {
+        // 文面は押したその時に作る（画面を描いたあとにほかの完了が増えていても合うように）
+        if (doneBtn.tagName === 'A') doneBtn.href = lineUrl(doneReport(s));
+        markDone(s, doneBtn);
+      };
       box.append(el('div', { className: 'acts' }, el('a', { className: 'btn', href: s.mapUrl, target: '_blank', rel: 'noopener', textContent: '道案内' }), doneBtn));
       return box;
     }));
@@ -250,10 +256,22 @@
   const lineUrl = (text) => `https://line.me/R/share?text=${encodeURIComponent(text)}`;
   /** 完了の報告：「あぶる 板橋店　3/8」（何件目が終わったか／その日の全件数）。 */
   function doneReport(stop) {
-    const list = day ? day.stops : [];
-    const done = list.filter((s) => s.doneAt).length + 1;
-    return `${stop.name}　${done}/${list.length}`;
+    // 1便・2便のある日は、その便の中で数える（出発の「1便出発します（7件）」と合うように）
+    const scope = runScope(stop);
+    // 記録の途中（まだシートから返ってきていない）の完了も数に入れる
+    const done = scope.filter((s) => s.id !== stop.id && (s.doneAt || pendingDone.has(s.id))).length + 1;
+    return `${stop.name}　${done}/${scope.length}`;
   }
+  /** その配送先と同じ便の配送先（便の無い日は全部）。便の無い配送先（急な追加）は最後の便に入れる。 */
+  function runScope(stop) {
+    const list = day ? day.stops : [];
+    const runs = [...new Set(list.map((s) => s.run).filter(Boolean))];
+    if (!runs.length) return list;
+    const runOf = (s) => s.run || runs[runs.length - 1];
+    return list.filter((s) => runOf(s) === runOf(stop));
+  }
+  /** 完了を押して、記録が終わるのを待っている配送先の ID。 */
+  const pendingDone = new Set();
   /**
    * 出発のボタンの組。便の無いコースは1つ（「出発します（32件）」）、
    * 1便・2便のあるコースは、その日のリストに出てくる便ごと（「1便出発します（7件）」）。
@@ -293,13 +311,23 @@
       // LINE を開く（リンクの既定の動き）のは止めずに、見た目だけ押せない状態にする
       button.setAttribute('aria-disabled', 'true');
       button.style.pointerEvents = 'none';
+      button.className = 'btn';
+      button.textContent = '記録しています…';
     }
     button.disabled = true;
+    const marking = !stop.doneAt;
+    if (marking) pendingDone.add(stop.id);
     try {
-      showDay(await api('day', { method: 'POST', body: { action: 'done', date: day.date, id: stop.id, done: !stop.doneAt } }));
+      const data = await api('day', { method: 'POST', body: { action: 'done', date: day.date, id: stop.id, done: marking } });
+      pendingDone.delete(stop.id);
+      showDay(data);
     } catch (error) {
+      pendingDone.delete(stop.id);
       button.disabled = false;
-      say('dayMsg', error.message, true);
+      button.removeAttribute('aria-disabled');
+      button.style.pointerEvents = '';
+      if (button.tagName === 'A') { button.className = 'btn good'; button.textContent = '完了 → LINE'; }
+      say('dayMsg', `${error.message}（「${stop.name}」の完了は記録されていません。もう一度押してください）`, true);
     }
   }
 
