@@ -44,13 +44,13 @@
 保存先のスプレッドシート「縁 野菜配送（データ）」は作成済み（タブ・見出し・日本時間・書式なしテキストの設定まで）。
 
 1. そのスプレッドシートで「拡張機能 → Apps Script」を開き、`apps-script/endpoint.gs` の全文を貼る
-2. `TOKEN` を長い合言葉に書き換えて保存 →「デプロイ → 新しいデプロイ → ウェブアプリ」（実行: 自分 / アクセス: 全員）
+2. 「プロジェクトの設定 → スクリプト プロパティ」に `TOKEN` ＝ 長い合言葉 を足す（コードには書かない）→「デプロイ → 新しいデプロイ → ウェブアプリ」（実行: 自分 / アクセス: 全員）
 3. Cloudflare →「Workers & Pages → 作成」で Git に接続し、このリポジトリを選ぶ（プロジェクト名 `enishi-haisou`）
    - Workers として作る。デプロイコマンドは `npx wrangler deploy`（設定は `wrangler.toml`。画面は public/、API は worker.js）
 4. プロジェクトの「設定 → 変数とシークレット」に `APPS_SCRIPT_URL`（デプロイの URL）と `APPS_SCRIPT_TOKEN`（合言葉）を
    どちらも「シークレット」で入れ、デプロイし直す（`keep_vars = true` なので、次からのデプロイで消えない）
 5. 「利用者」タブに 名前 / 利用コード / 有効（空欄で有効）/ 区分（事務は「管理者」）を書く
-6. アプリの URL（`https://enishi-haisou.<アカウント名>.workers.dev`。プロジェクトの「概要」に出る）の `/api/health` で `"scriptVersion":2` と `"scriptReady":true` が出れば完了
+6. アプリの URL（`https://enishi-haisou.<アカウント名>.workers.dev`。プロジェクトの「概要」に出る）の `/api/health` で `"scriptVersion":3` と `"scriptReady":true` が出れば完了
 
 合言葉・利用コードは GitHub やチャットに書かず、Apps Script と Cloudflare の入力欄にだけ入れてください。
 
@@ -93,9 +93,16 @@ npm run dev                      # http://localhost:8788
 npm test
 ```
 
+## シートのスクリプトの自動更新
+
+`.github/workflows/apps-script.yml` が、`apps-script/` を変えた変更が main に入った時点で、clasp でスクリプトを書き換えて
+同じデプロイを新しいバージョンで出し直す（URL は変わらない）。合言葉はスクリプト プロパティにあるので消えない。
+要るもの（GitHub の Settings → Secrets and variables → Actions）：シークレット `CLASPRC_JSON`・`APPS_SCRIPT_ID`・`APPS_SCRIPT_DEPLOYMENT_ID`、変数 `APP_URL`。
+`CLASPRC_JSON` は Google アカウントの Apps Script を書き換えられる鍵なので、リポジトリに書き込める人は最小限にする。
+
 ## シート側を変えたとき
 
 ふつうは変えない（業務の決まりは API と `src/domain/` に書く。タブや列を足すのも `src/domain/tables.js` だけでよい）。
 権限の約束（利用者タブは読めない・「名前」列のタブは自分の行だけ）など、どうしても `endpoint.gs` を変えるときは、
-`SCRIPT_VERSION` と `src/scriptVersion.js` を同じ数だけ上げ、スクリプトを貼り直して
-「デプロイを管理 → 編集 → 新しいバージョン」で出し直します。`/api/health` の `scriptVersion` が古いままなら貼り直し忘れです。
+`SCRIPT_VERSION` と `src/scriptVersion.js` を同じ数だけ上げる。自動更新を設定していれば、main に入れるだけで出る
+（設定していなければ、スクリプトを貼り直して「デプロイを管理 → 編集 → 新しいバージョン」で出し直す）。`/api/health` の `scriptVersion` が古いままなら貼り直し忘れです。

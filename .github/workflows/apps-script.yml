@@ -1,0 +1,62 @@
+# シートのスクリプト（apps-script/）を、main に入った時点で自動で書き換えて出し直す。
+# URL は変わらない（同じデプロイを新しいバージョンにする）。合言葉はスクリプト プロパティにあるので、ここでは扱わない。
+#
+# 要るもの（GitHub の Settings → Secrets and variables → Actions）
+#   シークレット CLASPRC_JSON              … `npx @google/clasp@2.4.2 login` で作られた ~/.clasprc.json の中身
+#   シークレット APPS_SCRIPT_ID            … Apps Script の「プロジェクトの設定」にあるスクリプト ID
+#   シークレット APPS_SCRIPT_DEPLOYMENT_ID … 「デプロイを管理」にあるデプロイ ID（ウェブアプリの URL の /s/ と /exec の間）
+#   変数       APP_URL                    … アプリの URL（出し直したあと /api/health で版を確かめる。無ければ確かめない）
+name: シートのスクリプトを出す
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps-script/**'
+      - '.github/workflows/apps-script.yml'
+  workflow_dispatch:
+concurrency: apps-script
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: 試験
+        run: npm test
+      - name: clasp の準備
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+          DEPLOYMENT_ID: ${{ secrets.APPS_SCRIPT_DEPLOYMENT_ID }}
+        run: |
+          test -n "$CLASPRC_JSON" || { echo "::error::シークレット CLASPRC_JSON がありません"; exit 1; }
+          test -n "$SCRIPT_ID" || { echo "::error::シークレット APPS_SCRIPT_ID がありません"; exit 1; }
+          test -n "$DEPLOYMENT_ID" || { echo "::error::シークレット APPS_SCRIPT_DEPLOYMENT_ID がありません"; exit 1; }
+          umask 077
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          printf '{"scriptId":"%s","rootDir":"apps-script"}' "$SCRIPT_ID" > .clasp.json
+      - name: スクリプトを書き換える
+        run: npx --yes @google/clasp@2.4.2 push --force
+      - name: 新しいバージョンで出し直す（URL はそのまま）
+        env:
+          DEPLOYMENT_ID: ${{ secrets.APPS_SCRIPT_DEPLOYMENT_ID }}
+        run: npx --yes @google/clasp@2.4.2 deploy --deploymentId "$DEPLOYMENT_ID" --description "GitHub ${GITHUB_SHA::7}"
+      - name: 出たか確かめる
+        if: ${{ vars.APP_URL != '' }}
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          want=$(sed -n 's/^const SCRIPT_VERSION = \([0-9]*\);/\1/p' apps-script/endpoint.gs)
+          for i in 1 2 3 4 5 6; do
+            got=$(curl -s -m 20 "$APP_URL/api/health" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);console.log(`${j.scriptVersion} ${j.scriptReady}`)}catch{console.log("? ?")}})')
+            echo "scriptVersion scriptReady = $got（期待 $want true）"
+            [ "$got" = "$want true" ] && exit 0
+            sleep 10
+          done
+          echo "::error::シートのスクリプトの版か合言葉の設定が合いません。スクリプト プロパティ TOKEN を確かめてください"
+          exit 1
+      - name: 後片付け
+        if: always()
+        run: rm -f "$HOME/.clasprc.json" .clasp.json

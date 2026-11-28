@@ -41,7 +41,7 @@ export function makeSheet(name, initial = [], { maxRows = 1000 } = {}) {
 }
 
 /** users: [[名前, 利用コード, 有効, 区分], ...] */
-export function loadAppsScript(users, { url = process.env.APPS_SCRIPT_URL } = {}) {
+export function loadAppsScript(users, { url = process.env.APPS_SCRIPT_URL, token = TOKEN } = {}) {
   const sheets = [makeSheet('利用者', [['名前', '利用コード', '有効', '区分', 'メモ'], ...users])];
   const book = {
     getSheetByName: (n) => sheets.find((sheet) => sheet.getName() === n) ?? null,
@@ -49,6 +49,8 @@ export function loadAppsScript(users, { url = process.env.APPS_SCRIPT_URL } = {}
   };
   const context = {
     console,
+    // 合言葉はスクリプト プロパティから読む（本物と同じ）
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (key) => (key === 'TOKEN' ? token : null) }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     Session: { getScriptTimeZone: () => 'Asia/Tokyo' },
     SpreadsheetApp: { getActiveSpreadsheet: () => book },
@@ -60,8 +62,7 @@ export function loadAppsScript(users, { url = process.env.APPS_SCRIPT_URL } = {}
     },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (text) => ({ setMimeType: () => text }) },
   };
-  const source = fs.readFileSync(new URL('../apps-script/endpoint.gs', import.meta.url), 'utf8')
-    .replace("const TOKEN = 'ここに合言葉を書く';", `const TOKEN = '${TOKEN}';`);
+  const source = fs.readFileSync(new URL('../apps-script/endpoint.gs', import.meta.url), 'utf8');
   vm.createContext(context);
   vm.runInContext(source, context);
 

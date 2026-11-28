@@ -7,10 +7,12 @@
  *
  * 使い方
  *   1. 保存先にするスプレッドシートで「拡張機能 → Apps Script」を開き、この全文を貼る
- *   2. 下の TOKEN を、長くて推測できない合言葉に書き換える（ホスティングの APPS_SCRIPT_TOKEN と同じもの）
+ *   2. 「プロジェクトの設定 → スクリプト プロパティ」に、プロパティ TOKEN ＝ 長くて推測できない合言葉 を足す
+ *      （ホスティングの APPS_SCRIPT_TOKEN と同じもの。合言葉はコードに書かない）
  *   3. 「デプロイ → 新しいデプロイ → ウェブアプリ」実行ユーザー: 自分 / アクセスできるユーザー: 全員
  *   4. 出てきた URL をホスティングの APPS_SCRIPT_URL に入れる
  *   書き換えたら「デプロイを管理 → 編集 → バージョン: 新しいバージョン」で出し直す（URL は変わらない）
+ *   GitHub Actions（.github/workflows/apps-script.yml）を設定していれば、main に入った時点で自動で書き換え・出し直しされる
  *
  * 権限の約束（サーバー側でも確かめる。ここは二重の守り）
  *   - 「利用者」タブ（利用コードがある）は、読むことも書くこともできない
@@ -20,11 +22,15 @@
  *   利用者 / 配送 / 日当 / 注意点
  * 配送タブにはキーボックスの番号なども入る。シートの共有先は必要な人だけにする。
  *
- * 合言葉はこのスクリプトとホスティングの環境変数にだけ置く。GitHub やチャットには書かない。
+ * 合言葉はスクリプト プロパティとホスティングの環境変数にだけ置く。コード・GitHub・チャットには書かない。
  */
 
-const TOKEN = 'ここに合言葉を書く';
-const SCRIPT_VERSION = 2;
+const SCRIPT_VERSION = 3;
+
+/** 合言葉。コードには書かず、スクリプト プロパティ TOKEN から読む（自動で書き換えても消えないように）。 */
+function token_() {
+  return String(PropertiesService.getScriptProperties().getProperty('TOKEN') || '').trim();
+}
 
 const USER_TAB = '利用者';
 const USER_HEADER = ['名前', '利用コード', '有効', '区分', 'メモ'];
@@ -35,7 +41,7 @@ const OWNER_COL = '名前';
 const DISABLED_VALUES = ['false', '×', '✕', 'x', '停止', '無効', '0', 'いいえ', 'no', 'off'];
 
 function doGet() {
-  return json_({ ok: true, version: SCRIPT_VERSION, ready: TOKEN !== 'ここに合言葉を書く' });
+  return json_({ ok: true, version: SCRIPT_VERSION, ready: token_() !== '' });
 }
 
 function doPost(e) {
@@ -45,7 +51,8 @@ function doPost(e) {
   } catch (err) {
     return json_({ ok: false, error: 'body' });
   }
-  if (TOKEN === 'ここに合言葉を書く' || body.token !== TOKEN) return json_({ ok: false, error: 'token' });
+  const token = token_();
+  if (!token || body.token !== token) return json_({ ok: false, error: 'token' });
 
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
