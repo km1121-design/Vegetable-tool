@@ -382,6 +382,15 @@ test('通行証は期限が切れると使えない', () => {
   assert.equal(verifySession(token, 91 * 86_400_000), null);
 });
 
+test('合言葉はスクリプト プロパティから読む。無ければ何も通さない', async () => {
+  const { context } = loadAppsScript(USERS, { token: null });
+  const res = JSON.parse(context.doPost({ postData: { contents: JSON.stringify({ token: '', code: '1111', action: 'login' }) } }));
+  assert.deepEqual(res, { ok: false, error: 'token' });
+  assert.equal(JSON.parse(context.doGet()).ready, false);
+  const gs = fs.readFileSync(new URL('../apps-script/endpoint.gs', import.meta.url), 'utf8');
+  assert.doesNotMatch(gs, /const TOKEN\s*=/, 'コードに合言葉を書く場所を作らない');
+});
+
 test('スクリプトの版と画面側の最新版がそろっている', async () => {
   loadAppsScript(USERS);
   const gs = fs.readFileSync(new URL('../apps-script/endpoint.gs', import.meta.url), 'utf8');
