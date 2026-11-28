@@ -305,3 +305,15 @@ test('スクリプトの版と画面側の最新版がそろっている', async
   assert.equal(data.scriptVersion, SCRIPT_VERSION);
   assert.equal(data.scriptReady, true);
 });
+
+test('Workers の入口：/api/ は API へ、それ以外は静的ファイルへ', async () => {
+  loadAppsScript(USERS);
+  const { default: worker } = await import('../worker.js');
+  const env = { APPS_SCRIPT_URL: process.env.APPS_SCRIPT_URL, APPS_SCRIPT_TOKEN: TOKEN, ASSETS: { fetch: async () => new Response('<html>画面</html>') } };
+  const health = await worker.fetch(new Request('https://x.example/api/health'), env, {});
+  assert.equal((await health.json()).scriptVersion, SCRIPT_VERSION);
+  const res = await worker.fetch(new Request('https://x.example/api/login', { method: 'POST', body: JSON.stringify({ code: '1111' }) }), env, {});
+  assert.equal((await res.json()).user, '山田');
+  assert.equal((await worker.fetch(new Request('https://x.example/api/nope'), env, {})).status, 404);
+  assert.equal(await (await worker.fetch(new Request('https://x.example/'), env, {})).text(), '<html>画面</html>');
+});

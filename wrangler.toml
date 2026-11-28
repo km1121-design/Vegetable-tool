@@ -1,4 +1,14 @@
+# Cloudflare Workers（静的アセット＋API）。ダッシュボードのデプロイコマンド `npx wrangler deploy` で出る。
+# 秘密（APPS_SCRIPT_URL・APPS_SCRIPT_TOKEN）はここに書かず、ダッシュボードの「変数とシークレット」にシークレットで入れる。
 name = "enishi-haisou"
-pages_build_output_dir = "./public"
-compatibility_date = "2024-09-23"
+main = "worker.js"
+compatibility_date = "2025-04-01"
 compatibility_flags = ["nodejs_compat"]
+# ダッシュボードで入れた変数を、デプロイのたびに消さない
+keep_vars = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+# /api/ は必ず worker.js で受ける（静的ファイルより先に）
+run_worker_first = ["/api/*"]
