@@ -146,6 +146,13 @@ test('道案内のリンク（〒を外す・出発地点から10件ずつ・今
   assert.equal(new URL(route.routeLinks(addresses, { from: '' })[0].url).searchParams.get('origin'), null);
 });
 
+test('配送先のキーは空白・全角・大文字小文字のゆれをそろえる', () => {
+  assert.equal(route.placeKey('麺処かいしん 六本木店'), route.placeKey('麺処かいしん六本木店'));
+  assert.equal(route.placeKey('ＥＢＩＺＯ'), route.placeKey('EBIZO'));
+  assert.equal(route.placeKey('ztto morning'), route.placeKey('Ztto Morning'));
+  assert.notEqual(route.placeKey('バビロン 1F'), route.placeKey('バビロン 2F'));
+});
+
 test('急な追加の入力を整える', () => {
   assert.ok(route.cleanStop({ name: '', address: 'x' }).error);
   assert.ok(route.cleanStop({ name: 'x', address: ' ' }).error);
@@ -226,6 +233,53 @@ test('配送タブの行数が足りなくなっても、行を足して書き�
   assert.equal(res.status, 200);
   assert.ok(tab('配送').getMaxRows() >= 9);
   assert.equal((await call(day, { token: yamada, method: 'GET', url: '/api/day?date=2026-11-24' })).data.stops.length, 4);
+});
+
+test('注意点：書いた注意点は次の日の同じ配送先にも出る（空白や全角のゆれは同じ扱い）', async () => {
+  const { tab } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const suzuki = await signIn('3333');
+  await call(day, { token: yamada, body: { action: 'save', date: '2026-11-24', items: LIST_A } });
+
+  const saved = await call(day, { token: yamada, body: { action: 'note', date: '2026-11-24', name: '見本商店 一号店', text: ' 裏口のインターホンを押す \r\n月曜は定休 ' } });
+  assert.equal(saved.status, 200);
+  const first = saved.data.stops.find((s) => s.name === '見本商店 一号店');
+  assert.equal(first.caution, '裏口のインターホンを押す\n月曜は定休');
+  assert.equal(first.cautionBy, '山田');
+  assert.match(first.cautionAt, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  assert.equal(saved.data.stops.find((s) => s.name === '見本食堂').caution, '');
+
+  // 別の日・別の人・名前の空白と全角がゆれた配送先にも出る
+  const other = makeList({ rows: [{ y: 83, name: '見本商店一号店', addr: '東京都板橋区見本町1-1-1' }] });
+  const next = await call(day, { token: suzuki, body: { action: 'save', date: '2026-11-26', items: other } });
+  assert.equal(next.data.stops[0].caution, '裏口のインターホンを押す\n月曜は定休');
+
+  // 急な追加の配送先にも出る
+  const added = await call(day, { token: suzuki, body: { action: 'add', date: '2026-11-26', stop: { id: 'add00002', name: '見本商店　一号店', address: '東京都見本' } } });
+  assert.equal(added.data.stops[1].caution, '裏口のインターホンを押す\n月曜は定休');
+
+  // 直すと上書き（行は増えない）。空にすると消える
+  await call(day, { token: suzuki, body: { action: 'note', date: '2026-11-26', name: '見本商店一号店', text: '鍵は左のポスト' } });
+  assert.equal(tab('注意点').rows.length, 2);
+  const fixed = await call(day, { token: yamada, method: 'GET', url: '/api/day?date=2026-11-24' });
+  assert.equal(fixed.data.stops[0].caution, '鍵は左のポスト');
+  assert.equal(fixed.data.stops[0].cautionBy, '鈴木');
+  const cleared = await call(day, { token: yamada, body: { action: 'note', date: '2026-11-24', name: '見本商店 一号店', text: '  ' } });
+  assert.equal(cleared.data.stops[0].caution, '');
+
+  assert.equal((await call(day, { token: yamada, body: { action: 'note', date: '2026-11-24', name: '', text: 'x' } })).status, 400);
+  assert.equal((await call(day, { token: yamada, body: { action: 'note', date: '2026-11-24', name: 'x', text: 'あ'.repeat(501) } })).status, 400);
+  assert.equal((await call(day, { body: { action: 'note', date: '2026-11-24', name: 'x', text: 'y' } })).status, 401);
+});
+
+test('シートのスクリプトが古いと、貼り直しを頼む文を返す', async () => {
+  const { context } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const real = context.doPost;
+  context.doPost = (e) => (JSON.parse(e.postData.contents).action === 'noteSave' ? JSON.stringify({ ok: false, error: 'action' }) : real(e));
+  const res = await call(day, { token: yamada, body: { action: 'note', date: '2026-11-24', name: 'x', text: 'y' } });
+  assert.equal(res.status, 502);
+  assert.match(res.data.error, /貼り直し/);
 });
 
 test('配送の API は入力を確かめる', async () => {

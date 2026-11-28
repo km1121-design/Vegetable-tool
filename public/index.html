@@ -41,6 +41,12 @@
   .stop .note { font-size: 14px; white-space: pre-wrap; margin: 4px 0 0 2.5em; padding: 6px 8px; background: var(--bg); border-radius: 6px; overflow-wrap: anywhere; }
   .stop .acts { display: flex; gap: 8px; margin: 6px 0 0 2.5em; }
   .stop .acts > * { flex: 1; margin-top: 0; text-align: center; }
+  .caution { margin: 6px 0 0 2.5em; padding: 8px 10px; border-left: 3px solid #b26a00; background: color-mix(in srgb, #ffb300 14%, var(--card)); border-radius: 0 6px 6px 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .caution b { display: block; font-size: 12px; color: var(--muted); }
+  .caution small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .noteEdit { margin: 6px 0 0 2.5em; display: grid; gap: 6px; }
+  .noteEdit button { margin-top: 0; }
+  button.link { background: transparent; color: var(--accent); padding: 2px 0; margin: 4px 0 0 2.5em; font-size: 14px; }
   a.btn { display: inline-block; font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); text-decoration: none; }
   .links { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -195,11 +201,41 @@
       if (s.added) head.append(el('span', { className: 'tag', textContent: '追加' }));
       const box = el('div', { className: `stop${s.doneAt ? ' done' : ''}` }, head, el('div', { className: 'addr', textContent: s.address }));
       if (s.note) box.append(el('div', { className: 'note', textContent: s.note }));
+      if (s.caution) {
+        box.append(el('div', { className: 'caution' }, el('b', { textContent: '注意点（次回も表示）' }), s.caution,
+          el('small', { textContent: [s.cautionBy, s.cautionAt].filter(Boolean).join(' ・ ') })));
+      }
+      const noteBtn = el('button', { className: 'link', textContent: s.caution ? '注意点を直す' : '注意点を書く' });
+      noteBtn.onclick = () => editNote(s, box, noteBtn);
+      box.append(noteBtn);
       const doneBtn = el('button', { className: s.doneAt ? 'sub' : 'good', textContent: s.doneAt ? `完了 ${s.doneAt}（戻す）` : '完了' });
       doneBtn.onclick = () => markDone(s, doneBtn);
       box.append(el('div', { className: 'acts' }, el('a', { className: 'btn', href: s.mapUrl, target: '_blank', rel: 'noopener', textContent: '道案内' }), doneBtn));
       return box;
     }));
+  }
+
+  function editNote(stop, box, opener) {
+    opener.hidden = true;
+    const area = el('textarea', { rows: 3, value: stop.caution || '', placeholder: '例：裏口のインターホンを押す／月曜は定休' });
+    const save = el('button', { textContent: '保存' });
+    const cancel = el('button', { className: 'sub', textContent: 'やめる' });
+    const msg = el('p', { className: 'msg' });
+    const form = el('div', { className: 'noteEdit' }, area, el('div', { className: 'row' }, save, cancel), msg);
+    box.append(form);
+    area.focus();
+    cancel.onclick = () => { form.remove(); opener.hidden = false; };
+    save.onclick = async () => {
+      save.disabled = true;
+      msg.textContent = '保存しています…';
+      try {
+        showDay(await api('day', { method: 'POST', body: { action: 'note', date: day.date, name: stop.name, text: area.value } }));
+      } catch (error) {
+        save.disabled = false;
+        msg.className = 'msg bad';
+        msg.textContent = error.message;
+      }
+    };
   }
 
   async function markDone(stop, button) {

@@ -12,6 +12,7 @@
  *   利用者 … 名前 / 利用コード / 有効 / 区分（「管理者」なら管理者）/ メモ
  *   配送   … 配送ID / 日付 / コース / 順番 / 便 / 会社名 / 住所 / 備考 / 追加 / 完了時刻 / 完了者
  *   日当   … 日当ID / 日付 / 名前 / コース / 予定件数 / 完了件数 / 出発 / 終了 / 更新日時
+ *   注意点 … 配送先キー / 会社名 / 注意点 / 更新者 / 更新日時（配送先ごと。次の日以降も同じ配送先に出る）
  *
  * 配送タブにはキーボックスの番号なども入る。シートの共有先は必要な人だけにする。
  *
@@ -19,12 +20,14 @@
  */
 
 const TOKEN = 'ここに合言葉を書く';
-const SCRIPT_VERSION = 1;
+const SCRIPT_VERSION = 2;
 
 const USER_TAB = '利用者';
 const USER_HEADER = ['名前', '利用コード', '有効', '区分', 'メモ'];
 const STOP_TAB = '配送';
 const STOP_HEADER = ['配送ID', '日付', 'コース', '順番', '便', '会社名', '住所', '備考', '追加', '完了時刻', '完了者'];
+const NOTE_TAB = '注意点';
+const NOTE_HEADER = ['配送先キー', '会社名', '注意点', '更新者', '更新日時'];
 const PAY_TAB = '日当';
 const PAY_HEADER = ['日当ID', '日付', '名前', 'コース', '予定件数', '完了件数', '出発', '終了', '更新日時'];
 
@@ -49,12 +52,14 @@ function doPost(e) {
   try {
     const user = userOf_(body.code);
     if (!user) return json_({ ok: false, error: 'user' });
-    if (/^(day|payPress)/.test(String(body.action)) && !/^\d{4}-\d{2}-\d{2}$/.test(String(body.date || ''))) return json_({ ok: false, error: 'date' });
+    if (/^(day|payPress|noteSave)/.test(String(body.action)) && !/^\d{4}-\d{2}-\d{2}$/.test(String(body.date || ''))) return json_({ ok: false, error: 'date' });
+    if (body.action === 'noteSave' && !/^[^\s]{1,100}$/.test(String(body.key || ''))) return json_({ ok: false, error: 'key' });
     switch (body.action) {
       case 'login': return json_({ ok: true, user: user.name, admin: user.admin });
       case 'dayGet': return json_(dayGet_(String(body.date || '')));
       case 'daySave': return json_(daySave_(String(body.date || ''), String(body.course || ''), Array.isArray(body.stops) ? body.stops : []));
       case 'dayAdd': return json_(dayAdd_(String(body.date || ''), String(body.course || ''), body.stop || {}, body.after));
+      case 'noteSave': return json_(noteSave_(user, String(body.key || ''), String(body.name || ''), String(body.text || ''), String(body.at || ''), String(body.date || '')));
       case 'dayDone': return json_(dayDone_(user, String(body.date || ''), String(body.id || ''), String(body.time || '')));
       case 'payPress': return json_(payPress_(user, String(body.date || ''), String(body.kind || ''), String(body.time || ''), String(body.course || '')));
       case 'payList': return json_(payList_(user, body.all === true, String(body.month || '')));
@@ -112,7 +117,35 @@ function stopOf_(r) {
 function dayGet_(date) {
   const rows = dayRows_().rows.filter(function (r) { return r[0] && dateText_(r[1]) === date; });
   const stops = rows.map(stopOf_).sort(function (a, b) { return a.order - b.order; });
-  return { ok: true, stops: stops };
+  return { ok: true, stops: stops, notes: noteList_() };
+}
+
+/* ---------- 注意点（配送先ごと） ---------- */
+
+function noteList_() {
+  const sheet = tab_(NOTE_TAB, NOTE_HEADER);
+  const last = sheet.getLastRow();
+  if (last < 2) return [];
+  return sheet.getRange(2, 1, last - 1, NOTE_HEADER.length).getValues()
+    .filter(function (r) { return r[0] && String(r[2] || '').trim(); })
+    .map(function (r) { return { key: String(r[0]), name: String(r[1] || ''), text: String(r[2] || ''), by: String(r[3] || ''), at: String(r[4] || '') }; });
+}
+
+/** 注意点を書く・直す。空にすると消える。キーは API 側で決める（会社名の表記ゆれをそろえたもの）。 */
+function noteSave_(user, key, name, text, at, date) {
+  const sheet = tab_(NOTE_TAB, NOTE_HEADER);
+  const last = sheet.getLastRow();
+  const row = [key, name, text, text ? user.name : '', text ? at : ''];
+  if (last >= 2) {
+    const keys = sheet.getRange(2, 1, last - 1, 1).getValues();
+    for (let i = 0; i < keys.length; i += 1) {
+      if (String(keys[i][0]) !== key) continue;
+      sheet.getRange(i + 2, 1, 1, NOTE_HEADER.length).setValues([row]);
+      return dayGet_(date);
+    }
+  }
+  if (text) sheet.appendRow(row);
+  return dayGet_(date);
 }
 
 /** その日の行だけを書き換える（ほかの日の行はそのまま）。 */
