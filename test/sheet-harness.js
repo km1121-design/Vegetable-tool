@@ -58,7 +58,7 @@ export function loadAppsScript(users, { url = process.env.APPS_SCRIPT_URL, token
     Logger: { log() {} },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (key) => (key in props ? props[key] : null), setProperty: (key, value) => { props[key] = String(value); } }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-    Session: { getScriptTimeZone: () => 'Asia/Tokyo' },
+    Session: { getScriptTimeZone: () => 'Asia/Tokyo', getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
     SpreadsheetApp: { getActiveSpreadsheet: () => book },
     Utilities: {
       base64Decode: (text) => [...Buffer.from(text, 'base64')],

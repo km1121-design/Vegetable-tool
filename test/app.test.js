@@ -347,6 +347,29 @@ test('写真のフォルダは ID で覚える：名前を変えても・同じ�
   assert.equal(props.PHOTO_FOLDER_ID, fresh.getId());
 });
 
+test('setupPhotos は、作る・消すの許可まで確かめる（足りなければ分かる文でエラー）', () => {
+  const { context, drive } = loadAppsScript(USERS);
+  context.setupPhotos();
+  const files = [...drive.files.values()];
+  assert.equal(files.length, 1, '試しのファイルを1つ作り');
+  assert.equal(files[0].trashed, true, 'すぐごみ箱に移す');
+
+  // 「見るだけ」の許可だと、作るところで止まる
+  const folder = files[0].parent;
+  folder.createFile = () => { throw new Error('You do not have permission to call DriveApp.Folder.createFile.'); };
+  assert.throws(() => context.setupPhotos(), /作る許可がありません。デプロイした人のアカウント.*すべてのファイルの表示、編集、作成、削除/s);
+});
+
+test('スクリプトの設定に、使う許可（このシート・ドライブ）を書いている', () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL('../apps-script/appsscript.json', import.meta.url), 'utf8'));
+  // これまで自動で許可されていた範囲と同じ（増やすと許可の押し直しが要り、その間アプリが止まる）
+  assert.deepEqual(manifest.oauthScopes, [
+    'https://www.googleapis.com/auth/spreadsheets',
+    'https://www.googleapis.com/auth/drive',
+  ]);
+  assert.equal(manifest.webapp.executeAs, 'USER_DEPLOYING');
+});
+
 test('写真：形の違うもの・大きすぎるもの・フォルダの外のファイルは断る', async () => {
   const { drive, context } = loadAppsScript(USERS);
   const yamada = await signIn('1111');

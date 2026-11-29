@@ -30,7 +30,7 @@
  * 合言葉はスクリプト プロパティとホスティングの環境変数にだけ置く。コード・GitHub・チャットには書かない。
  */
 
-const SCRIPT_VERSION = 5;
+const SCRIPT_VERSION = 6;
 
 /** 合言葉。コードには書かず、スクリプト プロパティ TOKEN から読む（自動で書き換えても消えないように）。 */
 function token_() {
@@ -143,9 +143,21 @@ const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const PHOTO_MAX = 3000000;
 
 /** エディタで1回実行して、ドライブを使う許可を出す（フォルダもこのとき作る）。 */
+/**
+ * エディタで1回実行して、ドライブを使う許可を出す（v6）。
+ * フォルダを見つける・作るだけでなく、試しのファイルを作ってすぐごみ箱に移し、
+ * 「作る・消す」の許可まであるかを確かめる。足りなければ、その場で分かる文でエラーにする。
+ * 実行するのは、ウェブアプリを「デプロイした人」（アプリはその人として動く）。
+ */
 function setupPhotos() {
   const folder = photoFolder_();
-  Logger.log('写真のフォルダ: ' + folder.getName());
+  try {
+    const probe = folder.createFile(Utilities.newBlob([0], 'image/jpeg', '動作確認（自動で消えます）.jpg'));
+    probe.setTrashed(true);
+  } catch (err) {
+    throw new Error('ドライブに写真を作る許可がありません。デプロイした人のアカウントで実行しているか確かめてください。Google アカウントの「サードパーティのアプリとサービス」でこのスクリプトのアクセス権を削除し、もう一度実行して、許可画面で「Google ドライブのすべてのファイルの表示、編集、作成、削除」にもチェックを付けてください。もとのエラー: ' + err);
+  }
+  Logger.log('写真のフォルダ: ' + folder.getName() + '（作る・消すまで確認しました）');
 }
 
 /**
