@@ -18,6 +18,8 @@ const { default: day } = await import('../api/day.js');
 const { default: nittou } = await import('../api/nittou.js');
 const { default: health } = await import('../api/health.js');
 const { default: photo } = await import('../api/photo.js');
+const { default: eta } = await import('../api/eta.js');
+const etaDomain = await import('../src/domain/eta.js');
 const route = await import('../src/domain/route.js');
 const { issueSession, verifySession } = await import('../src/auth/session.js');
 const { SCRIPT_VERSION } = await import('../src/scriptVersion.js');
@@ -492,6 +494,60 @@ test('鍵：施錠した印つきで完了にすると時刻が残り、取り�
   assert.deepEqual(many.data.stops.map((s) => Boolean(s.lockAt)), [true, false, false, false], '選んでいない店には付けない');
   const back = await call(day, { token: yamada, body: { action: 'doneMany', date, ids: [a.id], done: false } });
   assert.equal(back.data.stops[0].lockAt, '');
+});
+
+test('戻り時間の予測：Google の道路の所要時間 → 使えなければ距離からの目安', async () => {
+  // 決まった計算：直線 10km → 回り道 1.3 倍・20km/h で 39 分
+  assert.equal(etaDomain.roughMinutes(10), 39);
+  assert.equal(etaDomain.roughMinutes(0.1), 5, '最低 5 分');
+  assert.ok(Math.abs(etaDomain.distanceKm({ lat: 35.792, lng: 139.65361 }, { lat: 35.792, lng: 139.76361 }) - 9.93) < 0.05);
+  assert.equal(etaDomain.isPoint({ lat: 0, lng: 0 }), false);
+
+  loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const sheetFetch = globalThis.fetch;
+  const sent = [];
+  let reply = { ok: true, json: { routes: [{ duration: '1505s', distanceMeters: 8123 }] } };
+  globalThis.fetch = async (target, options = {}) => {
+    if (String(target).startsWith('https://routes.googleapis.com/')) {
+      sent.push({ headers: options.headers, body: JSON.parse(options.body) });
+      return { ok: reply.ok, status: reply.ok ? 200 : 403, json: async () => reply.json };
+    }
+    return sheetFetch(target, options);
+  };
+  const here = { lat: 35.75, lng: 139.7 };
+  try {
+    // キーが無いときは距離からの目安
+    delete process.env.GOOGLE_ROUTES_KEY;
+    const rough = await call(eta, { token: yamada, body: here });
+    assert.equal(rough.status, 200);
+    assert.equal(rough.data.source, 'distance');
+    assert.equal(rough.data.minutes, etaDomain.roughMinutes(etaDomain.distanceKm(here, etaDomain.DEPARTURE_POINT)));
+    assert.equal(sent.length, 0);
+    // 住所だけでキーも無いときは予測できない
+    assert.equal((await call(eta, { token: yamada, body: { from: '東京都見本' } })).data.minutes, null);
+
+    process.env.GOOGLE_ROUTES_KEY = 'test-routes-key';
+    const road = await call(eta, { token: yamada, body: here });
+    assert.deepEqual(road.data, { minutes: 26, source: 'road', km: 8.1 });
+    assert.equal(sent[0].body.routingPreference, 'TRAFFIC_AWARE', '渋滞の予測込み');
+    assert.deepEqual(sent[0].body.destination.location.latLng, { latitude: 35.792, longitude: 139.65361 });
+    assert.equal(sent[0].headers['X-Goog-Api-Key'], 'test-routes-key');
+    assert.ok(!JSON.stringify(road.data).includes('test-routes-key'), 'キーは画面へ返さない');
+    // 位置が無ければ住所から
+    const byAddress = await call(eta, { token: yamada, body: { from: '東京都板橋区見本1-1' } });
+    assert.equal(byAddress.data.source, 'road');
+    assert.deepEqual(sent[1].body.origin, { address: '東京都板橋区見本1-1' });
+    // Google が断ったら距離からの目安に切り替える
+    reply = { ok: false, json: { error: { status: 'PERMISSION_DENIED' } } };
+    assert.equal((await call(eta, { token: yamada, body: here })).data.source, 'distance');
+
+    assert.equal((await call(eta, { token: yamada, body: {} })).status, 400);
+    assert.equal((await call(eta, { body: here })).status, 401);
+  } finally {
+    delete process.env.GOOGLE_ROUTES_KEY;
+    globalThis.fetch = sheetFetch;
+  }
 });
 
 test('配送の API は入力を確かめる', async () => {

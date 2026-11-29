@@ -1,6 +1,7 @@
 /**
  * 設置の状態を画面へ伝える（鍵や合言葉そのものは返さない）。
  *   storage: シートの受け口が設定されているか
+ *   roads: 戻り時間の予測に Google の道路の所要時間を使えるか
  *   scriptVersion: シートに貼ったスクリプトの版（latestScriptVersion より古ければ貼り直しを促す）
  */
 
@@ -28,5 +29,7 @@ export default async function handler(request, response) {
     scriptVersion: script?.version ?? null,
     scriptReady: script?.ready ?? null,
     latestScriptVersion: SCRIPT_VERSION,
+    // 戻り時間の予測に Google の道路の所要時間を使えるか（キーそのものは返さない）
+    roads: Boolean(process.env.GOOGLE_ROUTES_KEY?.trim()),
   });
 }
