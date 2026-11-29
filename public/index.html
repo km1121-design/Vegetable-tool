@@ -57,6 +57,9 @@
   .thumbs img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .noteActs { display: flex; gap: 16px; align-items: center; margin-left: 2.5em; }
   .noteActs button.link { margin-left: 0; }
+  .noteActs { flex-wrap: wrap; column-gap: 16px; row-gap: 0; }
+  .noteActs.order { gap: 12px; font-size: 13px; }
+  .noteActs button.link:disabled { color: var(--muted); opacity: .45; }
   #viewer { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.88); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
     padding: calc(16px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
   #viewer img { max-width: 100%; max-height: 75vh; object-fit: contain; border-radius: 6px; background: #222; }
@@ -311,6 +314,16 @@
       const pinBtn = el('button', { className: 'link', textContent: '行き先を直す' });
       pinBtn.onclick = () => editPin(s, box, pinBtn);
       box.append(el('div', { className: 'noteActs' }, noteBtn, photoBtn, lockBtn, pinBtn, photoInput));
+      // 順番の入れ替え（同じ便の隣と）。入れ替えた順番は、そのコース・便の標準として次回も使う
+      const sameRun = data.stops.filter((t) => (t.run ?? '') === (s.run ?? ''));
+      const at = sameRun.findIndex((t) => t.id === s.id);
+      const up = el('button', { type: 'button', className: 'link', textContent: '▲ 上へ', disabled: at <= 0 });
+      const down = el('button', { type: 'button', className: 'link', textContent: '▼ 下へ', disabled: at >= sameRun.length - 1 });
+      up.setAttribute('aria-label', `${s.name}を1つ上へ`);
+      down.setAttribute('aria-label', `${s.name}を1つ下へ`);
+      up.onclick = () => moveStop(s, -1, [up, down]);
+      down.onclick = () => moveStop(s, 1, [up, down]);
+      box.append(el('div', { className: 'noteActs order' }, el('span', { className: 'muted', textContent: '順番' }), up, down));
       // 鍵のある店は「施錠した」にチェックしてからでないと完了にできない
       let lockBox = null;
       if (s.lock && !s.doneAt && !pendingDone.has(s.id)) {
@@ -439,6 +452,18 @@
       say('dayMsg', value === 'あり' ? `「${stop.name}」に鍵の印を付けました。次回からも出ます。` : `「${stop.name}」の鍵の印を外しました。`);
     } catch (error) {
       button.disabled = false;
+      say('dayMsg', error.message, true);
+    }
+  }
+
+  async function moveStop(stop, dir, buttons) {
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      const data = await api('day', { method: 'POST', body: { action: 'move', date: day.date, id: stop.id, dir } });
+      showDay(data);
+      say('dayMsg', `「${stop.name}」を1つ${dir < 0 ? '上' : '下'}へ動かしました。${data.savedOrder}は、次に配送リストを読み込むときもこの順番になります。`);
+    } catch (error) {
+      buttons.forEach((b) => { b.disabled = false; });
       say('dayMsg', error.message, true);
     }
   }

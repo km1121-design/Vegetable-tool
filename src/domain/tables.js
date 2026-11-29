@@ -54,6 +54,19 @@ export function stopToRow(s, date) {
   };
 }
 
+export const ORDERS = {
+  tab: '並び順',
+  // 並びキーは「コース|便」。順番は配送先キーを改行でつないだもの
+  header: ['並びキー', 'コース', '便', '順番', '更新者', '更新日時'],
+};
+
+export function orderFromRow(r) {
+  return {
+    key: String(r['並びキー'] ?? ''),
+    list: String(r['順番'] ?? '').split('\n').map((k) => k.trim()).filter(Boolean),
+  };
+}
+
 export function noteFromRow(r) {
   return {
     key: String(r['配送先キー'] ?? ''),
