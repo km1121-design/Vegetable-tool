@@ -59,6 +59,7 @@
     padding: 10px max(16px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
   #bulkBar > * { margin-top: 0; }
   #bulkBar > a { flex: 1; text-align: center; }
+  #bulkBar > #bulkUndo { flex: 1; }
   main { padding-bottom: 96px; }
   a.btn { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); text-decoration: none; }
   .links { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
@@ -97,6 +98,7 @@
     <section>
       <h2>配送先 <span class="muted" id="progress"></span></h2>
       <p class="msg" id="dayMsg"></p>
+      <p class="msg" id="undoRow" hidden><span id="undoText"></span> <button class="plain" id="undoLast">まとめて取り消す</button></p>
       <div class="links" id="routes"></div>
       <div id="stops"></div>
     </section>
@@ -131,6 +133,7 @@
   </div>
   <div id="bulkBar" hidden>
     <a id="bulkDone" class="btn good" href="https://line.me/R/share" target="_blank" rel="noopener">完了 → LINE</a>
+    <button id="bulkUndo" class="sub">取り消す</button>
     <button id="bulkClear" class="sub">やめる</button>
   </div>
 </main>
@@ -217,10 +220,10 @@
       if (s.run) head.append(el('span', { className: 'tag', textContent: s.run }));
       if (s.added) head.append(el('span', { className: 'tag', textContent: '追加' }));
       const box = el('div', { className: `stop${s.doneAt ? ' done' : ''}${picked.has(s.id) ? ' picked' : ''}` }, head, el('div', { className: 'addr', textContent: s.address }));
-      // まとめて完了：まだ完了していない配送先は「選ぶ」で選べる
-      if (!s.doneAt && !pendingDone.has(s.id)) {
+      // まとめて完了・取り消し：記録中でなければ「選ぶ」で選べる（未完了は完了に、完了済みは取り消しに）
+      if (!pendingDone.has(s.id)) {
         const check = el('input', { type: 'checkbox', checked: picked.has(s.id) });
-        check.setAttribute('aria-label', `${s.name}をまとめて完了に選ぶ`);
+        check.setAttribute('aria-label', s.doneAt ? `${s.name}をまとめて取り消しに選ぶ` : `${s.name}をまとめて完了に選ぶ`);
         check.onchange = () => {
           if (check.checked) picked.add(s.id); else picked.delete(s.id);
           box.classList.toggle('picked', check.checked);
@@ -251,7 +254,7 @@
       return box;
     }));
     // 完了になった・消えた配送先は選んだものから外す
-    for (const id of [...picked]) if (!data.stops.some((s) => s.id === id && !s.doneAt)) picked.delete(id);
+    for (const id of [...picked]) if (!data.stops.some((s) => s.id === id)) picked.delete(id);
     renderBulk();
   }
 
@@ -308,11 +311,43 @@
   function pickedStops() {
     return (day ? day.stops : []).filter((s) => picked.has(s.id) && !s.doneAt && !pendingDone.has(s.id));
   }
+  /** 取り消しに選んだ（完了済みの）配送先。 */
+  function pickedDoneStops() {
+    return (day ? day.stops : []).filter((s) => picked.has(s.id) && s.doneAt && !pendingDone.has(s.id));
+  }
   function renderBulk() {
     const list = pickedStops();
-    $('bulkBar').hidden = list.length === 0;
+    const undo = pickedDoneStops();
+    $('bulkBar').hidden = list.length === 0 && undo.length === 0;
+    $('bulkDone').hidden = list.length === 0;
     $('bulkDone').textContent = `選んだ ${list.length}件を完了 → LINE`;
     $('bulkDone').href = list.length ? lineUrl(doneLines(list).join('\n')) : 'https://line.me/R/share';
+    $('bulkUndo').hidden = undo.length === 0;
+    $('bulkUndo').textContent = `${undo.length}件を取り消す`;
+  }
+  /** 直前にまとめて完了にした配送先（「まとめて取り消す」で戻せる）。 */
+  let lastBulk = [];
+  function showUndo(ids) {
+    lastBulk = ids;
+    $('undoRow').hidden = ids.length === 0;
+    $('undoText').textContent = `${ids.length}件をまとめて完了にしました。`;
+  }
+  /** まとめて完了を戻す。 */
+  async function undoMany(ids) {
+    if (!ids.length || !confirm(`${ids.length}件の完了を取り消しますか？`)) return;
+    ids.forEach((id) => { pendingDone.add(id); picked.delete(id); });
+    showUndo([]);
+    showDay(day);
+    try {
+      const data = await api('day', { method: 'POST', body: { action: 'doneMany', date: day.date, ids, done: false } });
+      ids.forEach((id) => pendingDone.delete(id));
+      showDay(data);
+      say('dayMsg', `${ids.length - (data.missing || 0)}件の完了を取り消しました。LINE で送った報告は、LINE のほうで取り消してください。`);
+    } catch (error) {
+      ids.forEach((id) => pendingDone.delete(id));
+      showDay(day);
+      say('dayMsg', `${error.message}（取り消しは記録されていません。もう一度押してください）`, true);
+    }
   }
   /** その配送先と同じ便の配送先（便の無い日は全部）。便の無い配送先（急な追加）は最後の便に入れる。 */
   function runScope(stop) {
@@ -359,6 +394,7 @@
 
   async function markDone(stop, button) {
     if (stop.doneAt && !confirm(`「${stop.name}」の完了を取り消しますか？`)) return;
+    picked.delete(stop.id);
     if (button.tagName === 'A') {
       // LINE を開く（リンクの既定の動き）のは止めずに、見た目だけ押せない状態にする
       button.setAttribute('aria-disabled', 'true');
@@ -492,6 +528,7 @@
       const data = await api('day', { method: 'POST', body: { action: 'doneMany', date: day.date, ids } });
       ids.forEach((id) => pendingDone.delete(id));
       showDay(data);
+      showUndo(ids.filter((id) => data.stops.some((st) => st.id === id && st.doneAt)));
       if (data.missing) say('dayMsg', `${data.missing}件は見つからず、完了にできませんでした。画面を読み込み直して確かめてください。`, true);
     } catch (error) {
       ids.forEach((id) => pendingDone.delete(id));
@@ -500,6 +537,8 @@
     }
   };
   $('bulkClear').onclick = () => { picked.clear(); showDay(day); };
+  $('bulkUndo').onclick = () => undoMany(pickedDoneStops().map((st) => st.id));
+  $('undoLast').onclick = () => undoMany(lastBulk.filter((id) => day.stops.some((st) => st.id === id && st.doneAt)));
 
   async function loadPay() {
     try {
@@ -524,7 +563,7 @@
   };
   $('month').onchange = loadPay;
   $('date').onchange = () => {
-    picked.clear(); $('course').replaceChildren(); say('payMsg', ''); loadDay(); };
+    picked.clear(); showUndo([]); $('course').replaceChildren(); say('payMsg', ''); loadDay(); };
   $('logout').onclick = logout;
 
   $('loginBtn').onclick = async () => {

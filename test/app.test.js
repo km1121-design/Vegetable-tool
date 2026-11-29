@@ -301,6 +301,11 @@ test('まとめて完了：選んだ配送先を1回で完了にする', async (
   assert.equal(partial.data.stops[1].doneAt !== '', true);
   // ほかの日の ID は完了にしない
   assert.equal((await call(day, { token: yamada, body: { action: 'doneMany', date: '2026-11-25', ids: [a.id] } })).status, 404);
+  // まとめて取り消す
+  const undo = await call(day, { token: yamada, body: { action: 'doneMany', date, ids: [a.id, c.id], done: false } });
+  assert.equal(undo.status, 200);
+  assert.deepEqual(undo.data.stops.map((s) => s.doneAt === ''), [true, false, true, true]);
+  assert.equal(undo.data.stops[0].doneBy, '');
   assert.equal((await call(day, { token: yamada, body: { action: 'doneMany', date, ids: [] } })).status, 400);
   assert.equal((await call(day, { token: yamada, body: { action: 'doneMany', date, ids: ['bad id!'] } })).status, 400);
   assert.equal((await call(day, { token: yamada, body: { action: 'doneMany', date, ids: Array.from({ length: 51 }, (u, i) => `id${100000 + i}`) } })).status, 400);
