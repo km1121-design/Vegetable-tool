@@ -8,6 +8,7 @@ const path = require('path');
 
 const SIZES = [
   ['icon-512.png', 512],
+  ['icon-maskable-512.png', 512, '?maskable'],
   ['icon-192.png', 192],
   ['apple-touch-icon.png', 180],
   ['favicon-32.png', 32],
@@ -17,9 +18,9 @@ const SIZES = [
   const root = path.join(__dirname, '..', '..');
   const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY } : undefined;
   const browser = await chromium.launch({ proxy });
-  for (const [name, size] of SIZES) {
+  for (const [name, size, query = ''] of SIZES) {
     const page = await browser.newPage({ viewport: { width: 512, height: 512 }, deviceScaleFactor: size / 512, ignoreHTTPSErrors: true });
-    await page.goto(`file://${path.join(__dirname, 'icon.html')}`);
+    await page.goto(`file://${path.join(__dirname, 'icon.html')}${query}`);
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(800);
     await page.locator('#icon').screenshot({ path: path.join(root, 'public', 'icons', name) });

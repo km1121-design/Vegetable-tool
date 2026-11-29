@@ -2,15 +2,34 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<!-- アプリのアイコンの元（scripts/icon/render.cjs で public/icons/ の PNG にする） -->
+<!--
+  アプリのアイコンの元（案 I：緑の地に、荷台に「縁」のトラックと葉っぱ）。
+  scripts/icon/render.cjs で public/icons/ の PNG にする。
+  ?maskable を付けると、Android が丸などに切り抜いても欠けないよう、絵を 78% に縮めた版になる。
+-->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@900&display=block">
 <style>
   body { margin: 0; }
   #icon { width: 512px; height: 512px; position: relative; overflow: hidden; background: #2f6b3a; }
-  #icon .ch { position: absolute; left: 0; right: 0; top: 108px; text-align: center; font: 900 300px/1 "Zen Maru Gothic", sans-serif; color: #fff; }
+  #art { position: absolute; inset: 0; transform-origin: 50% 50%; }
+  .maskable #art { transform: scale(0.78); }
+  #art svg { position: absolute; inset: 0; }
+  #art .ch { position: absolute; top: 150px; left: 70px; width: 230px; text-align: center; line-height: 1; font: 900 150px/1 "Zen Maru Gothic", sans-serif; color: #2f6b3a; }
 </style>
 </head>
 <body>
-  <div id="icon"><div class="ch">縁</div></div>
+  <div id="icon"><div id="art">
+    <svg viewBox="0 0 512 512">
+      <rect x="56" y="150" width="258" height="176" rx="16" fill="#f4efe2"/>
+      <path d="M324 196 H 400 L 456 262 V 326 H 324 Z" fill="#f4efe2"/>
+      <path d="M352 212 H 394 L 432 258 H 352 Z" fill="#2f6b3a"/>
+      <circle cx="140" cy="340" r="40" fill="#1f4a27" stroke="#f4efe2" stroke-width="14"/>
+      <circle cx="388" cy="340" r="40" fill="#1f4a27" stroke="#f4efe2" stroke-width="14"/>
+      <path d="M150 150 C 130 104, 96 92, 70 100 C 80 132, 112 150, 150 150 Z" fill="#8fd16b"/>
+      <path d="M150 150 C 172 108, 206 96, 232 104 C 222 136, 190 152, 150 150 Z" fill="#8fd16b"/>
+    </svg>
+    <div class="ch">縁</div>
+  </div></div>
+  <script>if (location.search.includes('maskable')) document.body.classList.add('maskable');</script>
 </body>
 </html>
