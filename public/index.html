@@ -3,6 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f6b3a">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="縁 配送">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>縁 野菜配送</title>
 <style>
   :root { --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #5d6676; --line: #dde1e7; --accent: #1f6feb; --bad: #c62828; }
@@ -579,6 +587,11 @@
       say('loginMsg', error.message, true);
     }
   };
+
+  // ホーム画面から開くアプリ（PWA）：画面を覚えておき、電波が弱くても開けるようにする
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+  }
 
   try {
     const saved = JSON.parse(storage.get(USER_KEY) || 'null');

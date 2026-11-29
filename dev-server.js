@@ -16,7 +16,7 @@ if (fs.existsSync(path.join(root, '.dev.vars'))) {
   }
 }
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://local');
@@ -37,7 +37,9 @@ http.createServer(async (req, res) => {
     await handler({ method: req.method, url: req.url, query: Object.fromEntries(url.searchParams), headers: req.headers, body: text ? JSON.parse(text) : {} }, response);
     return;
   }
-  const file = path.join(root, 'public', url.pathname === '/' ? 'index.html' : path.normalize(url.pathname));
+  let file = path.join(root, 'public', url.pathname === '/' ? 'index.html' : path.normalize(url.pathname));
+  // 本番（Cloudflare）と同じく、/manual は manual.html を返す
+  if (!fs.existsSync(file) && fs.existsSync(`${file}.html`)) file = `${file}.html`;
   if (!file.startsWith(path.join(root, 'public')) || !fs.existsSync(file)) { res.writeHead(404).end('not found'); return; }
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream' }).end(fs.readFileSync(file));
 }).listen(Number(process.env.PORT) || 8788, () => console.log(`http://localhost:${Number(process.env.PORT) || 8788}`));
