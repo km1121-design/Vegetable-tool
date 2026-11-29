@@ -6,6 +6,7 @@
  *   POST {action:'save', date, course, items}     … 読み取って、配る分（✔ があれば ✔ だけ）でその日を置き換える
  *   POST {action:'add', date, course, stop, after} … 急な追加を1件（after 番目の次。空なら最後）
  *   POST {action:'done', date, id, done}          … 完了にする・戻す（時刻はサーバーの日本時間）
+ *   POST {action:'doneMany', date, ids}           … まとめて完了にする（最大 50 件。見つからない ID があれば missing に数を返す）
  *   POST {action:'note', date, name, text}        … 配送先の注意点を書く・直す（空で消す）。次の日以降も同じ配送先に出る
  *
  * 読み取りは src/domain/route.js、その日の組み立ては src/domain/day.js の決まった計算で行う（AI は使わない）。
@@ -119,6 +120,18 @@ export default async function handler(request, response) {
       const results = await runOps(user.code, [upsert(STOPS, [row], { where: { 日付: date }, onlyExisting: true }), ...dayReads(date)]);
       if (!results[0].updated) return fail(response, 404, 'その配送先が見つかりません。画面を読み込み直してください。');
       return response.status(200).json(dayFrom(date, results));
+    }
+
+    if (action === 'doneMany') {
+      const date = body.date;
+      if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
+      const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(String))];
+      if (!ids.length || ids.length > 50 || !ids.every((id) => ID_RE.test(id))) return fail(response, 400, '配送先の選び方が正しくありません。');
+      const time = jstNow().time;
+      const rows = ids.map((id) => ({ 配送ID: id, 完了時刻: time, 完了者: user.name }));
+      const results = await runOps(user.code, [upsert(STOPS, rows, { where: { 日付: date }, onlyExisting: true }), ...dayReads(date)]);
+      if (!results[0].updated) return fail(response, 404, '選んだ配送先が見つかりません。画面を読み込み直してください。');
+      return response.status(200).json({ ...dayFrom(date, results), missing: ids.length - results[0].updated });
     }
 
     if (action === 'note') {
