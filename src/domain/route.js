@@ -217,6 +217,45 @@ export function cleanNote(input) {
   return { note: { key, name, text } };
 }
 
+/** 「35.708461,139.733663」の形の位置にそろえる。読めなければ ''。日本のあたりだけ受け付ける。 */
+export function parsePin(text) {
+  const m = String(text ?? '').normalize('NFKC').match(/^\s*(-?\d{1,3}\.\d+)\s*[,、]\s*(-?\d{1,3}\.\d+)\s*$/);
+  if (!m) return '';
+  const lat = Number(m[1]);
+  const lng = Number(m[2]);
+  if (!(lat >= 20 && lat <= 46 && lng >= 122 && lng <= 154)) return '';
+  return `${lat.toFixed(6)},${lng.toFixed(6)}`;
+}
+
+/** Google マップのリンク（長い形）から位置を読む。読めなければ ''。 */
+export function pinFromMapsUrl(url) {
+  let u;
+  try { u = new URL(String(url ?? '').trim()); } catch { return ''; }
+  if (!/(^|\.)google\.[a-z.]+$/.test(u.hostname)) return '';
+  for (const key of ['q', 'query', 'll', 'destination', 'center']) {
+    const pin = parsePin(u.searchParams.get(key));
+    if (pin) return pin;
+  }
+  const text = decodeURIComponent(u.pathname + u.hash);
+  const exact = text.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
+  if (exact) return parsePin(`${exact[1]},${exact[2]}`);
+  const at = text.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+  if (at) return parsePin(`${at[1]},${at[2]}`);
+  const plain = text.match(/\/(-?\d+\.\d+),\s*(-?\d+\.\d+)/);
+  return plain ? parsePin(`${plain[1]},${plain[2]}`) : '';
+}
+
+/** 共有の短いリンク（goo.gl/maps・maps.app.goo.gl）か。 */
+export function isShortMapsUrl(url) {
+  try {
+    const u = new URL(String(url ?? '').trim());
+    return u.protocol === 'https:' && (u.hostname === 'maps.app.goo.gl' || (u.hostname === 'goo.gl' && u.pathname.startsWith('/maps/')));
+  } catch { return false; }
+}
+
+/** 道案内の行き先：位置を直してあればその位置、無ければ住所。 */
+export const goalOf = (s) => s.pin || s.address;
+
 /** 配送先に注意点を付ける。 */
 export function attachNotes(stops, notes) {
   const byKey = new Map((notes ?? []).filter((n) => n?.key).map((n) => [n.key, n]));
@@ -227,7 +266,7 @@ export function attachNotes(stops, notes) {
     const base = n && (n.text || n.photos?.length)
       ? { ...s, caution, cautionBy: n.by, cautionAt: n.at, photos: n.photos ?? [] }
       : { ...s, caution: '', photos: [] };
-    return { ...base, lock: lockMark ? lockMark === 'あり' : looksLocked(s.note, caution), lockMark };
+    return { ...base, lock: lockMark ? lockMark === 'あり' : looksLocked(s.note, caution), lockMark, pin: parsePin(n?.pin) };
   });
 }
 

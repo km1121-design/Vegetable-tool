@@ -256,6 +256,7 @@
       const head = el('div', { className: 'head' }, el('span', { className: 'no', textContent: s.no }), el('span', { className: 'name', textContent: s.name }));
       if (s.run) head.append(el('span', { className: 'tag', textContent: s.run }));
       if (s.added) head.append(el('span', { className: 'tag', textContent: '追加' }));
+      if (s.pin) head.append(el('span', { className: 'tag', textContent: '📍 位置' }));
       if (s.lock) head.append(el('span', { className: 'tag lock', textContent: s.lockAt ? `🔑 施錠 ${s.lockAt}` : '🔑 鍵' }));
       const box = el('div', { className: `stop${s.doneAt ? ' done' : ''}${picked.has(s.id) ? ' picked' : ''}` }, head, el('div', { className: 'addr', textContent: s.address }));
       // まとめて完了・取り消し：記録中でなければ「選ぶ」で選べる（未完了は完了に、完了済みは取り消しに）
@@ -295,7 +296,10 @@
       // 鍵の印：備考・注意点の言葉で自動で付く。違うときは手で付け外し（次回もその印）
       const lockBtn = el('button', { className: 'link', textContent: s.lock ? '鍵の印を外す' : '鍵の印を付ける' });
       lockBtn.onclick = () => setLockMark(s, lockBtn);
-      box.append(el('div', { className: 'noteActs' }, noteBtn, photoBtn, lockBtn, photoInput));
+      // 道案内の行き先を直す（住所では違う場所に着くとき）。次回もその位置へ案内する
+      const pinBtn = el('button', { className: 'link', textContent: '行き先を直す' });
+      pinBtn.onclick = () => editPin(s, box, pinBtn);
+      box.append(el('div', { className: 'noteActs' }, noteBtn, photoBtn, lockBtn, pinBtn, photoInput));
       // 鍵のある店は「施錠した」にチェックしてからでないと完了にできない
       let lockBox = null;
       if (s.lock && !s.doneAt && !pendingDone.has(s.id)) {
@@ -426,6 +430,43 @@
       button.disabled = false;
       say('dayMsg', error.message, true);
     }
+  }
+
+  function editPin(stop, box, opener) {
+    opener.hidden = true;
+    const input = el('input', { type: 'url', value: stop.pin || '', placeholder: 'Google マップの共有リンク' });
+    input.setAttribute('aria-label', `${stop.name}の行き先（Google マップのリンク）`);
+    const save = el('button', { textContent: '保存' });
+    const cancel = el('button', { className: 'sub', textContent: 'やめる' });
+    const msg = el('p', { className: 'msg' });
+    const help = el('p', { className: 'muted', textContent: 'Google マップで着きたい場所を長押し → 「共有」→「リンクをコピー」で貼り付けます。次回からもこの場所へ道案内します。' });
+    const buttons = el('div', { className: 'row' }, save, cancel);
+    if (stop.pin) {
+      const reset = el('button', { className: 'sub', textContent: '住所に戻す' });
+      reset.onclick = () => send('');
+      buttons.append(reset);
+    }
+    const form = el('div', { className: 'noteEdit' }, help, input, buttons, msg);
+    box.append(form);
+    input.focus();
+    cancel.onclick = () => { form.remove(); opener.hidden = false; };
+    async function send(value) {
+      form.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+      msg.className = 'msg';
+      msg.textContent = '保存しています…';
+      try {
+        showDay(await api('day', { method: 'POST', body: { action: 'pin', date: day.date, name: stop.name, value } }));
+        say('dayMsg', value ? `「${stop.name}」の道案内を、指定した場所に向けました。次回からも同じです。` : `「${stop.name}」の道案内を住所に戻しました。`);
+      } catch (error) {
+        form.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+        msg.className = 'msg bad';
+        msg.textContent = error.message;
+      }
+    }
+    save.onclick = () => {
+      if (!input.value.trim()) { msg.className = 'msg bad'; msg.textContent = 'リンクを貼り付けてください。'; return; }
+      send(input.value.trim());
+    };
   }
 
   function editNote(stop, box, opener) {
