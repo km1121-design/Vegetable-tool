@@ -217,13 +217,22 @@ export function cleanNote(input) {
 
 /** 配送先に注意点を付ける。 */
 export function attachNotes(stops, notes) {
-  const byKey = new Map((notes ?? []).filter((n) => n?.key && (n?.text || n?.photos?.length)).map((n) => [n.key, n]));
+  const byKey = new Map((notes ?? []).filter((n) => n?.key).map((n) => [n.key, n]));
   return (stops ?? []).map((s) => {
     const n = byKey.get(placeKey(s.name));
-    return n
-      ? { ...s, caution: n.text, cautionBy: n.by, cautionAt: n.at, photos: n.photos ?? [] }
+    const caution = n?.text ?? '';
+    const lockMark = n?.lock === 'あり' || n?.lock === 'なし' ? n.lock : '';
+    const base = n && (n.text || n.photos?.length)
+      ? { ...s, caution, cautionBy: n.by, cautionAt: n.at, photos: n.photos ?? [] }
       : { ...s, caution: '', photos: [] };
+    return { ...base, lock: lockMark ? lockMark === 'あり' : looksLocked(s.note, caution), lockMark };
   });
+}
+
+/** 備考・注意点に、鍵を扱う店だと分かる言葉があるか（施錠を確かめる店）。 */
+const LOCK_WORDS = /鍵|カギ|かぎ|キーボックス|ｷｰﾎﾞｯｸｽ|キーBOX|key ?box|ALSOK|アルソック|SECOM|セコム|セキュリティ|暗証|ロック/i;
+export function looksLocked(...texts) {
+  return texts.some((t) => LOCK_WORDS.test(String(t ?? '')));
 }
 
 /** 1つの配送先に付けられる写真の数。 */

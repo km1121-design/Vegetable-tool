@@ -5,7 +5,7 @@
 
 export const STOPS = {
   tab: '配送',
-  header: ['配送ID', '日付', 'コース', '順番', '便', '会社名', '住所', '備考', '追加', '完了時刻', '完了者'],
+  header: ['配送ID', '日付', 'コース', '順番', '便', '会社名', '住所', '備考', '追加', '完了時刻', '完了者', '施錠確認'],
 };
 
 export const PAYS = {
@@ -15,7 +15,7 @@ export const PAYS = {
 
 export const NOTES = {
   tab: '注意点',
-  header: ['配送先キー', '会社名', '注意点', '更新者', '更新日時', '写真'],
+  header: ['配送先キー', '会社名', '注意点', '更新者', '更新日時', '写真', '鍵'],
 };
 
 /** シートの行（{列名: 文字}）→ 画面に返す配送先。 */
@@ -32,6 +32,7 @@ export function stopFromRow(r) {
     added: String(r['追加'] ?? '') === '追加',
     doneAt: String(r['完了時刻'] ?? ''),
     doneBy: String(r['完了者'] ?? ''),
+    lockAt: String(r['施錠確認'] ?? ''),
   };
 }
 
@@ -49,6 +50,7 @@ export function stopToRow(s, date) {
     追加: s.added ? '追加' : '',
     完了時刻: s.doneAt ?? '',
     完了者: s.doneBy ?? '',
+    施錠確認: s.lockAt ?? '',
   };
 }
 
@@ -61,6 +63,8 @@ export function noteFromRow(r) {
     at: String(r['更新日時'] ?? ''),
     // 写真はドライブのファイル ID を「,」でつないで持つ
     photos: String(r['写真'] ?? '').split(',').map((id) => id.trim()).filter(Boolean),
+    // 鍵の印を手で決めたとき：「あり」「なし」。空なら備考・注意点の言葉で自動
+    lock: String(r['鍵'] ?? '').trim(),
   };
 }
 
