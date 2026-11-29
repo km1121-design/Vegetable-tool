@@ -572,7 +572,11 @@
   $('month').onchange = loadPay;
   $('date').onchange = () => {
     picked.clear(); showUndo([]); $('course').replaceChildren(); say('payMsg', ''); loadDay(); };
-  $('logout').onclick = logout;
+  $('logout').onclick = () => {
+    // 端末に残したログイン（Cookie）も消す
+    fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'logout' }) }).catch(() => {});
+    logout();
+  };
 
   $('loginBtn').onclick = async () => {
     say('loginMsg', '確かめています…');
@@ -593,10 +597,41 @@
     window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
   }
 
+  /* ---------- ログインを端末に残す ----------
+   * 開くたびにサーバーで「戻す・延ばす」（resume）。通行証は Cookie にもあるので、
+   * スマホが端末の保存を消しても、利用コードを入れ直さずに戻れる。期限は開くたびに 90 日延びる。
+   * 電波が弱くて確かめられないときは、ログインを消さずにそのまま使う。
+   */
+  let lastResume = 0;
+  async function resumeLogin() {
+    lastResume = Date.now();
+    let saved = null;
+    try { saved = JSON.parse(storage.get(USER_KEY) || 'null'); } catch {}
+    try {
+      const data = await api('login', { method: 'POST', body: { action: 'resume' } });
+      if (data.token) {
+        storage.set(TOKEN_KEY, data.token);
+        storage.set(USER_KEY, JSON.stringify({ name: data.user, admin: data.admin }));
+        if ($('app').hidden) showApp(data.user, data.admin);
+        else $('who').textContent = `${data.user} さん`;
+      } else if (saved || !$('app').hidden) {
+        logout();
+        say('loginMsg', 'ログインの期限が切れたか、コードが使えなくなりました。もう一度入れてください。', true);
+      }
+    } catch {
+      // 電波が弱いなど：ログインはそのまま
+    }
+  }
+
   try {
     const saved = JSON.parse(storage.get(USER_KEY) || 'null');
     if (saved && storage.get(TOKEN_KEY)) showApp(saved.name, saved.admin);
   } catch {}
+  resumeLogin();
+  // しばらく閉じていたアプリを前に戻したときも延ばす（半日に1回まで）
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - lastResume > 12 * 3600e3) resumeLogin();
+  });
 </script>
 </body>
 </html>

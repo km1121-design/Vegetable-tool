@@ -75,21 +75,22 @@ export function loadAppsScript(users, { url = process.env.APPS_SCRIPT_URL, token
 }
 
 /** api/*.js を (request, response) の形で呼ぶ。 */
-export async function call(handler, { body, token, url = '/', method = 'POST' } = {}) {
+export async function call(handler, { body, token, cookie, url = '/', method = 'POST' } = {}) {
   const request = {
     method,
     url,
     body,
     query: Object.fromEntries(new URL(url, 'http://local').searchParams),
-    headers: token ? { authorization: `Bearer ${token}` } : {},
+    headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(cookie ? { cookie } : {}) },
   };
   let status = 200;
   let payload;
+  const headers = {};
   const response = {
-    setHeader() {},
+    setHeader(key, value) { headers[key.toLowerCase()] = String(value); },
     status(code) { status = code; return response; },
     json(data) { payload = data; return response; },
   };
   await handler(request, response);
-  return { status, data: payload };
+  return { status, data: payload, headers };
 }

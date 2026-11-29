@@ -407,6 +407,47 @@ test('通行証なし・改ざん・停止後は通らない', async () => {
   assert.equal((await call(nittou, { token, method: 'GET', url: '/api/nittou' })).status, 401);
 });
 
+test('ログインは端末に残る：Cookie からも戻せて、開くたびに期限が延びる', async () => {
+  const { tab } = loadAppsScript(USERS);
+  const login1 = await call(login, { body: { code: '1111' } });
+  const cookie = login1.headers['set-cookie'];
+  assert.match(cookie, /^enishi_session=[^;]+; Max-Age=7776000; Path=\/api\/login; HttpOnly; Secure; SameSite=Strict$/);
+  const jar = cookie.split(';')[0];
+
+  // 端末の保存が消えても（Bearer なし）、Cookie から戻せる
+  const back = await call(login, { cookie: jar, body: { action: 'resume' } });
+  assert.equal(back.status, 200);
+  assert.equal(back.data.user, '山田');
+  assert.ok(back.data.token);
+  assert.match(back.headers['set-cookie'], /^enishi_session=/, '戻したときも Cookie を新しくする（期限が延びる）');
+  // 戻した通行証で、ふつうに使える
+  assert.equal((await call(nittou, { token: back.data.token, method: 'GET', url: '/api/nittou' })).status, 200);
+
+  // Bearer だけでも延ばせる
+  assert.equal((await call(login, { token: login1.data.token, body: { action: 'resume' } })).data.user, '山田');
+
+  // 通行証が無い・壊れているときは token: null（エラーにしない）
+  assert.deepEqual((await call(login, { body: { action: 'resume' } })).data, { token: null });
+  assert.deepEqual((await call(login, { cookie: 'enishi_session=broken', body: { action: 'resume' } })).data, { token: null });
+
+  // コードを停止にしたら戻せず、Cookie も消す
+  tab('利用者').rows[1][2] = '停止';
+  const stopped = await call(login, { cookie: jar, body: { action: 'resume' } });
+  assert.deepEqual(stopped.data, { token: null });
+  assert.match(stopped.headers['set-cookie'], /Max-Age=0/);
+
+  // ログアウトで Cookie を消す
+  assert.match((await call(login, { body: { action: 'logout' } })).headers['set-cookie'], /^enishi_session=; Max-Age=0/);
+});
+
+test('ログインを戻すとき、シートに届かなければ 502（画面はログインを消さない）', async () => {
+  const { context } = loadAppsScript(USERS);
+  const token = (await call(login, { body: { code: '1111' } })).data.token;
+  context.doPost = () => { throw new Error('down'); };
+  const res = await call(login, { token, body: { action: 'resume' } });
+  assert.equal(res.status, 502);
+});
+
 test('通行証は期限が切れると使えない', () => {
   const token = issueSession({ name: '山田', code: '1111' }, 0);
   assert.equal(verifySession(token, 1000)?.name, '山田');
