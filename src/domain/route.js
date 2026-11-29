@@ -217,11 +217,27 @@ export function cleanNote(input) {
 
 /** 配送先に注意点を付ける。 */
 export function attachNotes(stops, notes) {
-  const byKey = new Map((notes ?? []).filter((n) => n?.key && n?.text).map((n) => [n.key, n]));
+  const byKey = new Map((notes ?? []).filter((n) => n?.key && (n?.text || n?.photos?.length)).map((n) => [n.key, n]));
   return (stops ?? []).map((s) => {
     const n = byKey.get(placeKey(s.name));
-    return n ? { ...s, caution: n.text, cautionBy: n.by, cautionAt: n.at } : { ...s, caution: '' };
+    return n
+      ? { ...s, caution: n.text, cautionBy: n.by, cautionAt: n.at, photos: n.photos ?? [] }
+      : { ...s, caution: '', photos: [] };
   });
+}
+
+/** 1つの配送先に付けられる写真の数。 */
+export const MAX_PHOTOS = 3;
+
+/**
+ * 画面から来た写真（data:image/jpeg;base64,...）を確かめる。画面で縮めてから送るので、大きすぎるものは断る。
+ * 返り値 {mime, data} か {error}。
+ */
+export function cleanPhoto(dataUrl) {
+  const m = String(dataUrl ?? '').match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) return { error: '写真の形が正しくありません。もう一度選んでください。' };
+  if (m[2].length > 2_000_000) return { error: '写真が大きすぎます。' };
+  return { mime: m[1], data: m[2] };
 }
 
 /* ---------- Google マップ ---------- */

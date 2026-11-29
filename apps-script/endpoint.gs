@@ -18,6 +18,10 @@
  *   - 「利用者」タブ（利用コードがある）は、読むことも書くこともできない
  *   - 「名前」の列があるタブ（日当など）は、管理者でない人は自分の名前の行だけ読める・書ける
  *
+ * 写真（v4）：配送先の注意点に付ける写真は、この Google アカウントのドライブの「縁 野菜配送 写真」フォルダに置く。
+ *   読む・消すのはこのフォルダの中のファイルだけ（ほかのファイルは読めない）。
+ *   はじめて使う前に、エディタで setupPhotos を1回実行して「許可」を押す（ドライブを使う許可が要る）。
+ *
  * いま使っているタブ（列の一覧はサーバー側 src/domain/tables.js が正）
  *   利用者 / 配送 / 日当 / 注意点
  * 配送タブにはキーボックスの番号なども入る。シートの共有先は必要な人だけにする。
@@ -25,7 +29,7 @@
  * 合言葉はスクリプト プロパティとホスティングの環境変数にだけ置く。コード・GitHub・チャットには書かない。
  */
 
-const SCRIPT_VERSION = 3;
+const SCRIPT_VERSION = 4;
 
 /** 合言葉。コードには書かず、スクリプト プロパティ TOKEN から読む（自動で書き換えても消えないように）。 */
 function token_() {
@@ -112,6 +116,9 @@ function userOf_(code) {
  * where は {列名: 値}。すべて同じ行だけが対象。
  */
 function runOp_(user, op) {
+  if (op.op === 'filePut') return filePut_(op);
+  if (op.op === 'fileGet') return fileGet_(op);
+  if (op.op === 'fileDelete') return fileDelete_(op);
   const tabName = String(op.tab || '');
   if (!/^[^\/\\?*\[\]:]{1,40}$/.test(tabName)) throw new Error('tab');
   if (tabName === USER_TAB) throw new Error('admin');
@@ -125,6 +132,54 @@ function runOp_(user, op) {
     return replaceOp_(user, tabName, header, where, rows);
   }
   throw new Error('op');
+}
+
+/* ---------- 写真（ドライブの決まったフォルダだけ） ---------- */
+
+const PHOTO_FOLDER = '縁 野菜配送 写真';
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+/** 1枚の上限（base64 の長さ。元の大きさで約 2.2MB）。 */
+const PHOTO_MAX = 3000000;
+
+/** エディタで1回実行して、ドライブを使う許可を出す（フォルダもこのとき作る）。 */
+function setupPhotos() {
+  const folder = photoFolder_();
+  Logger.log('写真のフォルダ: ' + folder.getName());
+}
+
+function photoFolder_() {
+  const found = DriveApp.getFoldersByName(PHOTO_FOLDER);
+  return found.hasNext() ? found.next() : DriveApp.createFolder(PHOTO_FOLDER);
+}
+
+/** 写真のフォルダの中のファイルだけ返す。ほかのファイルなら断る。 */
+function photoFile_(id) {
+  if (!/^[A-Za-z0-9_-]{10,200}$/.test(String(id || ''))) throw new Error('id');
+  const file = DriveApp.getFileById(String(id));
+  const folderId = photoFolder_().getId();
+  const parents = file.getParents();
+  while (parents.hasNext()) if (parents.next().getId() === folderId) return file;
+  throw new Error('admin');
+}
+
+function filePut_(op) {
+  const mime = String(op.mime || '');
+  const data = String(op.data || '');
+  if (PHOTO_TYPES.indexOf(mime) < 0) throw new Error('mime');
+  if (!data || data.length > PHOTO_MAX || !/^[A-Za-z0-9+/=]+$/.test(data)) throw new Error('size');
+  const name = String(op.name || 'photo').replace(/[\\/:*?"<>|]/g, '_').slice(0, 100);
+  const file = photoFolder_().createFile(Utilities.newBlob(Utilities.base64Decode(data), mime, name));
+  return { id: file.getId() };
+}
+
+function fileGet_(op) {
+  const file = photoFile_(op.id);
+  return { mime: file.getMimeType(), data: Utilities.base64Encode(file.getBlob().getBytes()) };
+}
+
+function fileDelete_(op) {
+  photoFile_(op.id).setTrashed(true);
+  return { ok: true };
 }
 
 function cleanHeader_(header) {

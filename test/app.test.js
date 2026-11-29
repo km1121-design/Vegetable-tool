@@ -17,6 +17,7 @@ const { default: login } = await import('../api/login.js');
 const { default: day } = await import('../api/day.js');
 const { default: nittou } = await import('../api/nittou.js');
 const { default: health } = await import('../api/health.js');
+const { default: photo } = await import('../api/photo.js');
 const route = await import('../src/domain/route.js');
 const { issueSession, verifySession } = await import('../src/auth/session.js');
 const { SCRIPT_VERSION } = await import('../src/scriptVersion.js');
@@ -270,6 +271,76 @@ test('注意点：書いた注意点は次の日の同じ配送先にも出る�
   assert.equal((await call(day, { token: yamada, body: { action: 'note', date: '2026-11-24', name: '', text: 'x' } })).status, 400);
   assert.equal((await call(day, { token: yamada, body: { action: 'note', date: '2026-11-24', name: 'x', text: 'あ'.repeat(501) } })).status, 400);
   assert.equal((await call(day, { body: { action: 'note', date: '2026-11-24', name: 'x', text: 'y' } })).status, 401);
+});
+
+const JPEG = `data:image/jpeg;base64,${Buffer.from('fake-jpeg-bytes').toString('base64')}`;
+
+test('写真：注意点に足すとドライブのフォルダに入り、次の日も同じ配送先に出て、消せる', async () => {
+  const { drive, tab } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const suzuki = await signIn('3333');
+  await call(day, { token: yamada, body: { action: 'save', date: '2026-11-24', items: LIST_A } });
+
+  const added = await call(day, { token: yamada, body: { action: 'photoAdd', date: '2026-11-24', name: '見本商店 一号店', image: JPEG } });
+  assert.equal(added.status, 200);
+  const first = added.data.stops[0];
+  assert.equal(first.photos.length, 1);
+  assert.equal(first.caution, '', '文が無くても写真だけで出る');
+  const file = drive.files.get(first.photos[0]);
+  assert.equal(file.parent.name, '縁 野菜配送 写真');
+  assert.equal(file.blob.mime, 'image/jpeg');
+  assert.deepEqual(tab('注意点').rows[0], ['配送先キー', '会社名', '注意点', '更新者', '更新日時', '写真']);
+
+  // 見る（ログインした人なら誰でも）
+  const seen = await call(photo, { token: suzuki, method: 'GET', url: `/api/photo?id=${first.photos[0]}` });
+  assert.equal(seen.status, 200);
+  assert.equal(seen.data.mime, 'image/jpeg');
+  assert.equal(Buffer.from(seen.data.data, 'base64').toString(), 'fake-jpeg-bytes');
+  assert.equal((await call(photo, { method: 'GET', url: `/api/photo?id=${first.photos[0]}` })).status, 401);
+
+  // 文を書いても写真は残る。次の日・表記ゆれの配送先にも出る
+  await call(day, { token: yamada, body: { action: 'note', date: '2026-11-24', name: '見本商店 一号店', text: '裏口' } });
+  const other = makeList({ rows: [{ y: 83, name: '見本商店一号店', addr: '東京都見本' }] });
+  const next = await call(day, { token: suzuki, body: { action: 'save', date: '2026-11-26', items: other } });
+  assert.deepEqual(next.data.stops[0].photos, first.photos);
+  assert.equal(next.data.stops[0].caution, '裏口');
+
+  // 3枚まで
+  await call(day, { token: yamada, body: { action: 'photoAdd', date: '2026-11-24', name: '見本商店 一号店', image: JPEG } });
+  await call(day, { token: yamada, body: { action: 'photoAdd', date: '2026-11-24', name: '見本商店 一号店', image: JPEG } });
+  const fourth = await call(day, { token: yamada, body: { action: 'photoAdd', date: '2026-11-24', name: '見本商店 一号店', image: JPEG } });
+  assert.equal(fourth.status, 400);
+  assert.match(fourth.data.error, /3枚まで/);
+
+  // 消すと、ドライブではごみ箱へ・注意点からも外れる
+  const del = await call(day, { token: suzuki, body: { action: 'photoDelete', date: '2026-11-24', name: '見本商店 一号店', id: first.photos[0] } });
+  assert.equal(del.status, 200);
+  assert.equal(del.data.stops[0].photos.length, 2);
+  assert.equal(drive.files.get(first.photos[0]).trashed, true);
+  assert.equal((await call(photo, { token: yamada, method: 'GET', url: `/api/photo?id=${first.photos[0]}` })).status, 404, '外した写真はもう見られない');
+  assert.equal((await call(day, { token: suzuki, body: { action: 'photoDelete', date: '2026-11-24', name: '見本商店 一号店', id: first.photos[0] } })).status, 404);
+});
+
+test('写真：形の違うもの・大きすぎるもの・フォルダの外のファイルは断る', async () => {
+  const { drive, context } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  await call(day, { token: yamada, body: { action: 'save', date: '2026-11-24', items: LIST_A } });
+  const bad = (image) => call(day, { token: yamada, body: { action: 'photoAdd', date: '2026-11-24', name: '見本食堂', image } });
+  assert.equal((await bad('data:text/html;base64,PGh0bWw+')).status, 400);
+  assert.equal((await bad('not a photo')).status, 400);
+  assert.equal((await bad(`data:image/jpeg;base64,${'A'.repeat(2_000_004)}`)).status, 400);
+  assert.equal((await call(day, { token: yamada, body: { action: 'photoAdd', date: '2026-11-24', name: '', image: JPEG } })).status, 400);
+
+  // シート側でも、写真のフォルダの外のファイルは読めない・消せない
+  const outside = drive.outsideFile();
+  const run = (ops) => JSON.parse(context.doPost({ postData: { contents: JSON.stringify({ token: TOKEN, code: '1111', action: 'run', ops }) } }));
+  run([{ op: 'filePut', mime: 'image/jpeg', data: 'QUJD' }]); // フォルダを作る
+  assert.equal(run([{ op: 'fileGet', id: outside.getId() }]).error, 'admin');
+  assert.equal(run([{ op: 'fileDelete', id: outside.getId() }]).error, 'admin');
+  assert.equal(run([{ op: 'filePut', mime: 'text/html', data: 'QUJD' }]).error, 'mime');
+  // API でも、注意点に付いていない ID は見せない
+  assert.equal((await call(photo, { token: yamada, method: 'GET', url: `/api/photo?id=${outside.getId()}` })).status, 404);
+  assert.equal((await call(photo, { token: yamada, method: 'GET', url: '/api/photo?id=bad' })).status, 400);
 });
 
 test('シートのスクリプトが古いと、貼り直しを頼む文を返す', async () => {

@@ -8,6 +8,8 @@
  *   POST {action:'done', date, id, done}          … 完了にする・戻す（時刻はサーバーの日本時間）
  *   POST {action:'doneMany', date, ids, done}     … まとめて完了にする・戻す（done:false で戻す。最大 50 件。見つからない ID は missing に数を返す）
  *   POST {action:'note', date, name, text}        … 配送先の注意点を書く・直す（空で消す）。次の日以降も同じ配送先に出る
+ *   POST {action:'photoAdd', date, name, image}   … 注意点に写真を足す（data:image/jpeg;base64,…。1つの配送先に3枚まで）
+ *   POST {action:'photoDelete', date, name, id}   … 注意点の写真を消す（ドライブのごみ箱へ）
  *
  * 読み取りは src/domain/route.js、その日の組み立ては src/domain/day.js の決まった計算で行う（AI は使わない）。
  * シートには汎用の読み書き（src/storage/sheet.js）だけを頼む。
@@ -20,6 +22,7 @@ import { mergeLoaded, insertStop, newStopId } from '../src/domain/day.js';
 import {
   DEPARTURE, COURSES, courseForDate, isCourse, isDate, jstNow,
   parseListItems, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
+  placeKey, cleanPhoto, MAX_PHOTOS,
 } from '../src/domain/route.js';
 
 const MAX_ITEMS = 20000;
@@ -51,7 +54,7 @@ const dayReads = (date) => [read(STOPS, { 日付: date }), read(NOTES)];
 function dayFrom(date, results) {
   const [stops, notes] = results.slice(-2);
   const list = stops.rows.map(stopFromRow).sort((a, b) => a.order - b.order);
-  return withLinks(date, list, notes.rows.map(noteFromRow).filter((n) => n.text));
+  return withLinks(date, list, notes.rows.map(noteFromRow).filter((n) => n.text || n.photos.length));
 }
 
 async function readDay(code, date) {
@@ -143,6 +146,33 @@ export default async function handler(request, response) {
       const now = jstNow();
       const row = { 配送先キー: note.key, 会社名: note.name, 注意点: note.text, 更新者: note.text ? user.name : '', 更新日時: note.text ? `${now.date} ${now.time}` : '' };
       const results = await runOps(user.code, [upsert(NOTES, [row]), ...dayReads(date)]);
+      return response.status(200).json(dayFrom(date, results));
+    }
+
+    if (action === 'photoAdd' || action === 'photoDelete') {
+      const date = body.date;
+      if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
+      const name = String(body.name ?? '').trim().slice(0, 100);
+      const key = placeKey(name);
+      if (!key) return fail(response, 400, '配送先の名前がありません。');
+      const [found] = await runOps(user.code, [read(NOTES, { 配送先キー: key })]);
+      const current = found.rows[0] ? noteFromRow(found.rows[0]) : null;
+      const photos = current?.photos ?? [];
+      const now = jstNow();
+      const stamp = { 更新者: user.name, 更新日時: `${now.date} ${now.time}` };
+      if (action === 'photoAdd') {
+        if (photos.length >= MAX_PHOTOS) return fail(response, 400, `写真は1つの配送先に${MAX_PHOTOS}枚までです。いらない写真を消してから足してください。`);
+        const photo = cleanPhoto(body.image);
+        if (photo.error) return fail(response, 400, photo.error);
+        const [put] = await runOps(user.code, [{ op: 'filePut', mime: photo.mime, data: photo.data, name: `${now.date} ${name}` }]);
+        const row = { 配送先キー: key, 会社名: current?.name || name, 写真: [...photos, put.id].join(','), ...(current?.text ? {} : stamp) };
+        const results = await runOps(user.code, [upsert(NOTES, [row]), ...dayReads(date)]);
+        return response.status(200).json(dayFrom(date, results));
+      }
+      const id = String(body.id ?? '');
+      if (!photos.includes(id)) return fail(response, 404, 'その写真が見つかりません。画面を読み込み直してください。');
+      const row = { 配送先キー: key, 写真: photos.filter((p) => p !== id).join(',') };
+      const results = await runOps(user.code, [{ op: 'fileDelete', id }, upsert(NOTES, [row]), ...dayReads(date)]);
       return response.status(200).json(dayFrom(date, results));
     }
 

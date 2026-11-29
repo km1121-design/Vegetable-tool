@@ -52,6 +52,16 @@
   .caution { margin: 6px 0 0 2.5em; padding: 8px 10px; border-left: 3px solid #b26a00; background: color-mix(in srgb, #ffb300 14%, var(--card)); border-radius: 0 6px 6px 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .caution b { display: block; font-size: 12px; color: var(--muted); }
   .caution small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .thumbs { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  .thumbs button { width: 72px; height: 72px; padding: 0; margin: 0; border-radius: 6px; overflow: hidden; background: var(--line); border: 1px solid var(--line); }
+  .thumbs img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .noteActs { display: flex; gap: 16px; align-items: center; margin-left: 2.5em; }
+  .noteActs button.link { margin-left: 0; }
+  #viewer { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.88); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+    padding: calc(16px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+  #viewer img { max-width: 100%; max-height: 75vh; object-fit: contain; border-radius: 6px; background: #222; }
+  #viewer .row { width: 100%; max-width: 480px; }
+  #viewer .cap { color: #fff; font-size: 14px; }
   .noteEdit { margin: 6px 0 0 2.5em; display: grid; gap: 6px; }
   .noteEdit button { margin-top: 0; }
   button.link { background: transparent; color: var(--accent); padding: 2px 0; margin: 4px 0 0 2.5em; font-size: 14px; }
@@ -138,6 +148,11 @@
       <p class="total" id="payTotal"></p>
       <table><thead><tr><th>日付</th><th id="nameHead" hidden>名前</th><th>コース</th><th>件数</th><th>出発</th><th>終了</th></tr></thead><tbody id="payList"></tbody></table>
     </section>
+  </div>
+  <div id="viewer" hidden>
+    <span class="cap" id="viewerCap"></span>
+    <img id="viewerImg" alt="注意点の写真">
+    <div class="row"><button id="viewerDelete" class="sub">この写真を消す</button><button id="viewerClose">閉じる</button></div>
   </div>
   <div id="bulkBar" hidden>
     <a id="bulkDone" class="btn good" href="https://line.me/R/share" target="_blank" rel="noopener">完了 → LINE</a>
@@ -240,13 +255,29 @@
         head.append(el('label', { className: 'pick' }, check, '選ぶ'));
       }
       if (s.note) box.append(el('div', { className: 'note', textContent: s.note }));
-      if (s.caution) {
-        box.append(el('div', { className: 'caution' }, el('b', { textContent: '注意点（次回も表示）' }), s.caution,
-          el('small', { textContent: [s.cautionBy, s.cautionAt].filter(Boolean).join(' ・ ') })));
+      if (s.caution || s.photos.length) {
+        const caution = el('div', { className: 'caution' }, el('b', { textContent: '注意点（次回も表示）' }), s.caution);
+        if (s.photos.length) {
+          caution.append(el('div', { className: 'thumbs' }, ...s.photos.map((id, i) => {
+            const img = el('img', { alt: `${s.name}の写真 ${i + 1}` });
+            loadPhoto(id).then((src) => { img.src = src; }).catch(() => { img.alt = '読めませんでした'; });
+            const btn = el('button', { type: 'button' }, img);
+            btn.setAttribute('aria-label', `${s.name}の写真 ${i + 1} を大きく見る`);
+            btn.onclick = () => openPhoto(s, id, i);
+            return btn;
+          })));
+        }
+        caution.append(el('small', { textContent: [s.cautionBy, s.cautionAt].filter(Boolean).join(' ・ ') }));
+        box.append(caution);
       }
       const noteBtn = el('button', { className: 'link', textContent: s.caution ? '注意点を直す' : '注意点を書く' });
       noteBtn.onclick = () => editNote(s, box, noteBtn);
-      box.append(noteBtn);
+      // 写真を足す（その場で撮る・スマホの写真から選ぶ）。1つの配送先に3枚まで
+      const photoInput = el('input', { type: 'file', accept: 'image/*', hidden: true });
+      const photoBtn = el('button', { className: 'link', textContent: s.photos.length >= 3 ? '写真は3枚まで' : '写真を足す', disabled: s.photos.length >= 3 });
+      photoBtn.onclick = () => photoInput.click();
+      photoInput.onchange = () => addPhoto(s, photoInput, photoBtn);
+      box.append(el('div', { className: 'noteActs' }, noteBtn, photoBtn, photoInput));
       // 未完了は「完了 → LINE」（押すと記録して、LINE に「店名　3/8」を入れて開く）。完了済みは取り消し
       const doneBtn = s.doneAt
         ? el('button', { className: 'sub', textContent: `完了 ${s.doneAt}（戻す）` })
@@ -265,6 +296,78 @@
     for (const id of [...picked]) if (!data.stops.some((s) => s.id === id)) picked.delete(id);
     renderBulk();
   }
+
+  /* ---------- 注意点の写真 ---------- */
+
+  const photoCache = new Map();
+  /** 写真を読む（同じ写真は1回だけ）。data URL を返す。 */
+  function loadPhoto(id) {
+    if (!photoCache.has(id)) {
+      const p = api(`photo?id=${encodeURIComponent(id)}`).then((d) => `data:${d.mime};base64,${d.data}`);
+      p.catch(() => photoCache.delete(id));
+      photoCache.set(id, p);
+    }
+    return photoCache.get(id);
+  }
+
+  /** 送る前にスマホの中で小さくする（長い辺 1280px・JPEG）。 */
+  async function shrinkPhoto(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.naturalWidth * scale);
+      canvas.height = Math.round(img.naturalHeight * scale);
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/jpeg', 0.72);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function addPhoto(stop, input, button) {
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    button.disabled = true;
+    button.textContent = '写真を送っています…';
+    try {
+      const image = await shrinkPhoto(file);
+      showDay(await api('day', { method: 'POST', body: { action: 'photoAdd', date: day.date, name: stop.name, image } }));
+      say('dayMsg', `「${stop.name}」に写真を足しました。`);
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = '写真を足す';
+      say('dayMsg', error.message || '写真を送れませんでした。', true);
+    }
+  }
+
+  let viewing = null;
+  function openPhoto(stop, id, index) {
+    viewing = { stop, id };
+    $('viewerCap').textContent = `${stop.name}（${index + 1} / ${stop.photos.length}）`;
+    $('viewerImg').removeAttribute('src');
+    loadPhoto(id).then((src) => { if (viewing?.id === id) $('viewerImg').src = src; }).catch(() => { $('viewerCap').textContent = '写真を読めませんでした。'; });
+    $('viewer').hidden = false;
+  }
+  $('viewerClose').onclick = () => { $('viewer').hidden = true; viewing = null; };
+  $('viewer').onclick = (event) => { if (event.target === $('viewer')) $('viewerClose').onclick(); };
+  $('viewerDelete').onclick = async () => {
+    if (!viewing || !confirm(`「${viewing.stop.name}」のこの写真を消しますか？ほかの人の画面からも消えます。`)) return;
+    const { stop, id } = viewing;
+    $('viewer').hidden = true;
+    viewing = null;
+    try {
+      showDay(await api('day', { method: 'POST', body: { action: 'photoDelete', date: day.date, name: stop.name, id } }));
+      photoCache.delete(id);
+      say('dayMsg', `「${stop.name}」の写真を消しました。`);
+    } catch (error) {
+      say('dayMsg', error.message, true);
+    }
+  };
 
   function editNote(stop, box, opener) {
     opener.hidden = true;
@@ -305,7 +408,7 @@
     const ids = new Set(targets.map((s) => s.id));
     const order = (day ? day.stops : []).filter((s) => ids.has(s.id));
     const added = new Map();
-    return order.map((stop) => {
+    const lines = order.map((stop) => {
       const scope = runScope(stop);
       const key = scope[0]?.id ?? '';
       const base = scope.filter((s) => !ids.has(s.id) && (s.doneAt || pendingDone.has(s.id))).length;
@@ -313,7 +416,13 @@
       added.set(key, n);
       return `${stop.name}　${base + n}/${scope.length}`;
     });
+    // これでその日の配送先が全部終わるとき（1便・2便のある日は2便まで全部）は、最後にあいさつを付ける
+    const all = day ? day.stops : [];
+    if (lines.length && all.every((s) => ids.has(s.id) || s.doneAt || pendingDone.has(s.id))) lines.push(...FINAL_LINES);
+    return lines;
   }
+  /** その日の最後の完了の報告に付ける文。 */
+  const FINAL_LINES = ['本日の配送全て完了いたしました。', 'お疲れ様でした。'];
   /** まとめて完了に選んだ配送先の ID。 */
   const picked = new Set();
   function pickedStops() {

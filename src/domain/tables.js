@@ -15,7 +15,7 @@ export const PAYS = {
 
 export const NOTES = {
   tab: '注意点',
-  header: ['配送先キー', '会社名', '注意点', '更新者', '更新日時'],
+  header: ['配送先キー', '会社名', '注意点', '更新者', '更新日時', '写真'],
 };
 
 /** シートの行（{列名: 文字}）→ 画面に返す配送先。 */
@@ -53,7 +53,15 @@ export function stopToRow(s, date) {
 }
 
 export function noteFromRow(r) {
-  return { key: String(r['配送先キー'] ?? ''), name: String(r['会社名'] ?? ''), text: String(r['注意点'] ?? ''), by: String(r['更新者'] ?? ''), at: String(r['更新日時'] ?? '') };
+  return {
+    key: String(r['配送先キー'] ?? ''),
+    name: String(r['会社名'] ?? ''),
+    text: String(r['注意点'] ?? ''),
+    by: String(r['更新者'] ?? ''),
+    at: String(r['更新日時'] ?? ''),
+    // 写真はドライブのファイル ID を「,」でつないで持つ
+    photos: String(r['写真'] ?? '').split(',').map((id) => id.trim()).filter(Boolean),
+  };
 }
 
 export function payFromRow(r) {
