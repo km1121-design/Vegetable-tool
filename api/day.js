@@ -21,7 +21,7 @@ import { runOps, read, upsert, replace } from '../src/storage/sheet.js';
 import { STOPS, NOTES, stopFromRow, stopToRow, noteFromRow } from '../src/domain/tables.js';
 import { mergeLoaded, insertStop, newStopId } from '../src/domain/day.js';
 import {
-  DEPARTURE, COURSES, courseForDate, isCourse, isDate, jstNow,
+  DEPARTURE, DEPARTURE_NAME, COURSES, courseForDate, isCourse, isDate, jstNow,
   parseListItems, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
   placeKey, cleanPhoto, MAX_PHOTOS,
 } from '../src/domain/route.js';
@@ -38,6 +38,9 @@ function withLinks(date, stops, notes) {
     course: list[0]?.course || courseForDate(date),
     courses: COURSES.map((c) => c.name),
     departure: DEPARTURE,
+    departureName: DEPARTURE_NAME,
+    // 1便が終わって出発地点へ戻るときの道案内（今いる場所から）
+    homeUrl: directionsLink(DEPARTURE),
     stops: list,
     // 出発地点から順にまわる道案内
     routes: routeLinks(list.map((s) => s.address)),

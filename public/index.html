@@ -85,6 +85,13 @@
   #bulkBar > #bulkUndo { flex: 1; }
   main { padding-bottom: 96px; }
   a.btn { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); text-decoration: none; }
+  .back { margin-top: 8px; padding: 12px; border: 2px solid var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--accent) 7%, var(--card)); display: grid; gap: 8px; }
+  .back .big { margin: 0; }
+  .back .eta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .back .eta label { margin: 0; font-weight: 700; }
+  .back .eta input { width: auto; min-width: 7.5em; margin: 0; }
+  .back .eta .plain { margin: 0; }
+  .back > a { margin-top: 0; }
   .links { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
   th, td { text-align: left; padding: 6px 4px; border-top: 1px solid var(--line); }
@@ -122,6 +129,7 @@
       <h2>配送先 <span class="muted" id="progress"></span></h2>
       <p class="msg" id="dayMsg"></p>
       <p class="msg" id="undoRow" hidden><span id="undoText"></span> <button class="plain" id="undoLast">まとめて取り消す</button></p>
+      <div class="back" id="backCard" hidden></div>
       <div class="links" id="routes"></div>
       <div id="stops"></div>
     </section>
@@ -242,6 +250,7 @@
     }
     links.push(...data.routes.map((r) => el('a', { className: 'btn', href: r.url, target: '_blank', rel: 'noopener', textContent: `出発地点からまとめて道案内（${r.from}〜${r.to} 件目）` })));
     $('routes').replaceChildren(...links);
+    renderBack(data);
 
     $('stops').replaceChildren(...data.stops.map((s) => {
       const head = el('div', { className: 'head' }, el('span', { className: 'no', textContent: s.no }), el('span', { className: 'name', textContent: s.name }));
@@ -548,6 +557,109 @@
     }));
   }
   const departReport = (g) => `${g.label}出発します（${g.count}件）`;
+
+  /**
+   * 1便・2便のあるコースで、1便が全部終わり 2便がまだ始まっていない間だけ、
+   * 出発地点へ戻る道案内と「戻り予定 → LINE」を出す。
+   */
+  function backRun(data) {
+    const list = data ? data.stops : [];
+    const runs = [...new Set(list.map((s) => s.run).filter(Boolean))];
+    if (runs.length < 2) return null;
+    const runOf = (s) => s.run || runs[runs.length - 1];
+    for (let i = 0; i < runs.length - 1; i += 1) {
+      const mine = list.filter((s) => runOf(s) === runs[i]);
+      const next = list.filter((s) => runOf(s) === runs[i + 1]);
+      const finished = mine.length && mine.every((s) => s.doneAt);
+      if (finished && next.length && !next.some((s) => s.doneAt)) {
+        // 位置が使えないときの予測の起点：その便でいちばん最後に完了した配送先
+        const last = [...mine].sort((a, b) => a.doneAt.localeCompare(b.doneAt) || a.order - b.order).at(-1);
+        return { run: runs[i], next: runs[i + 1], count: next.length, lastAddress: last?.address ?? '' };
+      }
+    }
+    return null;
+  }
+  /** 今から minutes 分あとの時刻（5分単位に切り上げ）を "HH:MM" で。 */
+  function etaAfter(minutes) {
+    const d = new Date(Date.now() + minutes * 60000);
+    d.setSeconds(0, 0);
+    d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+  const backReport = (b, time, place) => `${b.run}終了しました。\n${time}頃${place}に戻ります。`;
+  /** 戻りの枠の状態（描き直しても消えないように）。 */
+  const back = { key: '', eta: '', note: '', manual: false, busy: false };
+  /** スマホの今いる場所（使えなければ null）。 */
+  function currentPoint() {
+    if (!navigator.geolocation) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+        () => resolve(null),
+        { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
+      );
+    });
+  }
+  /** 戻り時間を予測して、戻り予定の時刻に入れる（手で直した時刻は上書きしない。force のときだけ上書き）。 */
+  async function predictBack(b, force = false) {
+    if (back.busy) return;
+    back.busy = true;
+    back.note = '戻り時間を予測しています…';
+    renderBack(day);
+    try {
+      const point = await currentPoint();
+      const body = point ?? { from: b.lastAddress };
+      const res = await api('eta', { method: 'POST', body });
+      if (res.minutes) {
+        if (force || !back.manual) { back.eta = etaAfter(res.minutes); back.manual = false; }
+        const how = res.source === 'road' ? '道路の混み具合込みの予測（Google）' : '直線距離からの目安';
+        back.note = `${how}で約${res.minutes}分${res.km ? `（${res.km}km）` : ''}${point ? '' : '。今いる場所が使えないため、最後に完了した店から計算'}`;
+      } else {
+        back.note = '予測できませんでした（今いる場所が使えません）。道案内の到着時刻を見て入れてください。';
+      }
+    } catch (error) {
+      back.note = `予測できませんでした（${error.message}）。道案内の到着時刻を見て入れてください。`;
+    }
+    back.busy = false;
+    renderBack(day);
+  }
+  function renderBack(data) {
+    const card = $('backCard');
+    const b = backRun(data);
+    if (!b) { card.hidden = true; card.replaceChildren(); Object.assign(back, { key: '', eta: '', note: '', manual: false }); return; }
+    const place = data.departureName || '出発地点';
+    // 枠が出たら1回だけ自動で予測する
+    const key = `${data.date}|${b.run}`;
+    if (back.key !== key) {
+      Object.assign(back, { key, eta: etaAfter(30), note: '', manual: false });
+      setTimeout(() => predictBack(b), 0);
+    }
+    const time = el('input', { type: 'time', id: 'backTime', value: back.eta, step: 300 });
+    const send = el('a', { className: 'btn good', id: 'backLine', target: '_blank', rel: 'noopener', textContent: '戻り予定 → LINE' });
+    const sync = () => { back.eta = time.value; send.href = lineUrl(backReport(b, time.value || '--:--', place)); };
+    time.oninput = () => { back.manual = true; sync(); };
+    sync();
+    send.onclick = (event) => {
+      if (!time.value) { event.preventDefault(); say('dayMsg', '戻り予定の時刻を入れてください。', true); return; }
+      sync();
+    };
+    const quick = [15, 30, 45, 60].map((m) => {
+      const btn = el('button', { type: 'button', className: 'plain', textContent: `${m}分後` });
+      btn.onclick = () => { time.value = etaAfter(m); back.manual = true; sync(); };
+      return btn;
+    });
+    const again = el('button', { type: 'button', className: 'plain', textContent: back.busy ? '予測しています…' : '予測し直す', disabled: back.busy });
+    again.onclick = () => predictBack(b, true);
+    card.replaceChildren(
+      el('p', { className: 'big', textContent: `${b.run}が終わりました。${place}へ戻ります` }),
+      el('a', { className: 'btn', href: data.homeUrl, target: '_blank', rel: 'noopener', textContent: `${place}へ道案内` }),
+      el('div', { className: 'eta' }, el('label', { htmlFor: 'backTime', textContent: '戻り予定' }), time, again),
+      el('p', { className: 'muted', id: 'backNote', textContent: back.note || '道案内に出る到着時刻とも見くらべて、LINE で知らせてください。' }),
+      el('div', { className: 'eta' }, el('span', { className: 'muted', textContent: '手で：' }), ...quick),
+      send,
+    );
+    card.hidden = false;
+  }
 
   function renderDepart() {
     const row = $('payRow');
