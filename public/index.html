@@ -71,6 +71,11 @@
   #payRow > #endBtn { flex: 1 1 25%; min-width: 6em; }
   .pick { flex: none; display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); margin: 0; white-space: nowrap; }
   .pick input { width: auto; margin: 0; padding: 0; }
+  .tag.lock { border-color: #b26a00; color: #b26a00; font-weight: 700; }
+  .lockCheck { display: flex; align-items: center; gap: 8px; margin: 6px 0 0 2.5em; padding: 8px 10px; border: 2px solid #b26a00; border-radius: 8px; font-weight: 700; background: color-mix(in srgb, #ffb300 10%, var(--card)); }
+  .lockCheck input { width: 22px; height: 22px; margin: 0; flex: none; }
+  .lockCheck.ok { border-color: #2e7d32; background: color-mix(in srgb, #2e7d32 10%, var(--card)); }
+  a.btn.wait { background: var(--card); color: var(--muted); border-style: dashed; }
   .stop.picked { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
   #bulkBar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; gap: 8px; align-items: center;
     background: var(--card); border-top: 1px solid var(--line);
@@ -242,6 +247,7 @@
       const head = el('div', { className: 'head' }, el('span', { className: 'no', textContent: s.no }), el('span', { className: 'name', textContent: s.name }));
       if (s.run) head.append(el('span', { className: 'tag', textContent: s.run }));
       if (s.added) head.append(el('span', { className: 'tag', textContent: '追加' }));
+      if (s.lock) head.append(el('span', { className: 'tag lock', textContent: s.lockAt ? `🔑 施錠 ${s.lockAt}` : '🔑 鍵' }));
       const box = el('div', { className: `stop${s.doneAt ? ' done' : ''}${picked.has(s.id) ? ' picked' : ''}` }, head, el('div', { className: 'addr', textContent: s.address }));
       // まとめて完了・取り消し：記録中でなければ「選ぶ」で選べる（未完了は完了に、完了済みは取り消しに）
       if (!pendingDone.has(s.id)) {
@@ -277,14 +283,45 @@
       const photoBtn = el('button', { className: 'link', textContent: s.photos.length >= 3 ? '写真は3枚まで' : '写真を足す', disabled: s.photos.length >= 3 });
       photoBtn.onclick = () => photoInput.click();
       photoInput.onchange = () => addPhoto(s, photoInput, photoBtn);
-      box.append(el('div', { className: 'noteActs' }, noteBtn, photoBtn, photoInput));
+      // 鍵の印：備考・注意点の言葉で自動で付く。違うときは手で付け外し（次回もその印）
+      const lockBtn = el('button', { className: 'link', textContent: s.lock ? '鍵の印を外す' : '鍵の印を付ける' });
+      lockBtn.onclick = () => setLockMark(s, lockBtn);
+      box.append(el('div', { className: 'noteActs' }, noteBtn, photoBtn, lockBtn, photoInput));
+      // 鍵のある店は「施錠した」にチェックしてからでないと完了にできない
+      let lockBox = null;
+      if (s.lock && !s.doneAt && !pendingDone.has(s.id)) {
+        const lc = el('input', { type: 'checkbox', checked: lockChecked.has(s.id) });
+        lockBox = el('label', { className: `lockCheck${lockChecked.has(s.id) ? ' ok' : ''}` }, lc, '🔑 施錠した（確認してから完了）');
+        lc.onchange = () => {
+          if (lc.checked) lockChecked.add(s.id); else lockChecked.delete(s.id);
+          lockBox.classList.toggle('ok', lc.checked);
+          setDoneGate();
+          renderBulk();
+        };
+        box.append(lockBox);
+      }
       // 未完了は「完了 → LINE」（押すと記録して、LINE に「店名　3/8」を入れて開く）。完了済みは取り消し
       const doneBtn = s.doneAt
         ? el('button', { className: 'sub', textContent: `完了 ${s.doneAt}（戻す）` })
         : pendingDone.has(s.id)
           ? el('button', { className: 'sub', disabled: true, textContent: '記録しています…' })
           : el('a', { className: 'btn good', href: lineUrl(doneReport(s)), target: '_blank', rel: 'noopener', textContent: '完了 → LINE' });
-      doneBtn.onclick = () => {
+      const needsLock = () => doneBtn.tagName === 'A' && s.lock && !lockChecked.has(s.id);
+      function setDoneGate() {
+        if (doneBtn.tagName !== 'A') return;
+        const wait = needsLock();
+        doneBtn.className = wait ? 'btn wait' : 'btn good';
+        doneBtn.textContent = wait ? '🔑 先に施錠確認' : '完了 → LINE';
+        if (wait) doneBtn.setAttribute('aria-disabled', 'true'); else doneBtn.removeAttribute('aria-disabled');
+      }
+      setDoneGate();
+      doneBtn.onclick = (event) => {
+        if (needsLock()) {
+          event.preventDefault();
+          lockBox?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          say('dayMsg', `「${s.name}」は鍵のある店です。施錠を確かめて「施錠した」にチェックしてから完了にしてください。`, true);
+          return;
+        }
         // 文面は押したその時に作る（画面を描いたあとにほかの完了が増えていても合うように）
         if (doneBtn.tagName === 'A') doneBtn.href = lineUrl(doneReport(s));
         markDone(s, doneBtn);
@@ -369,6 +406,19 @@
     }
   };
 
+  async function setLockMark(stop, button) {
+    const value = stop.lock ? 'なし' : 'あり';
+    if (value === 'なし' && !confirm(`「${stop.name}」の鍵の印を外しますか？（次回からも出なくなります）`)) return;
+    button.disabled = true;
+    try {
+      showDay(await api('day', { method: 'POST', body: { action: 'lockMark', date: day.date, name: stop.name, value } }));
+      say('dayMsg', value === 'あり' ? `「${stop.name}」に鍵の印を付けました。次回からも出ます。` : `「${stop.name}」の鍵の印を外しました。`);
+    } catch (error) {
+      button.disabled = false;
+      say('dayMsg', error.message, true);
+    }
+  }
+
   function editNote(stop, box, opener) {
     opener.hidden = true;
     const area = el('textarea', { rows: 3, value: stop.caution || '', placeholder: '例：裏口のインターホンを押す／月曜は定休' });
@@ -425,6 +475,10 @@
   const FINAL_LINES = ['本日の配送全て完了いたしました。', 'お疲れ様でした。'];
   /** まとめて完了に選んだ配送先の ID。 */
   const picked = new Set();
+  /** 「施錠した」にチェックした（まだ完了にしていない）鍵のある店の ID。 */
+  const lockChecked = new Set();
+  /** 選んだうち、施錠の確認がまだの鍵のある店。 */
+  const unlockedPicked = () => pickedStops().filter((s) => s.lock && !lockChecked.has(s.id));
   function pickedStops() {
     return (day ? day.stops : []).filter((s) => picked.has(s.id) && !s.doneAt && !pendingDone.has(s.id));
   }
@@ -437,7 +491,10 @@
     const undo = pickedDoneStops();
     $('bulkBar').hidden = list.length === 0 && undo.length === 0;
     $('bulkDone').hidden = list.length === 0;
-    $('bulkDone').textContent = `選んだ ${list.length}件を完了 → LINE`;
+    const waiting = unlockedPicked().length;
+    $('bulkDone').className = waiting ? 'btn wait' : 'btn good';
+    if (waiting) $('bulkDone').setAttribute('aria-disabled', 'true'); else $('bulkDone').removeAttribute('aria-disabled');
+    $('bulkDone').textContent = waiting ? `🔑 施錠の確認がまだ ${waiting}件` : `選んだ ${list.length}件を完了 → LINE`;
     $('bulkDone').href = list.length ? lineUrl(doneLines(list).join('\n')) : 'https://line.me/R/share';
     $('bulkUndo').hidden = undo.length === 0;
     $('bulkUndo').textContent = `${undo.length}件を取り消す`;
@@ -523,8 +580,9 @@
     const marking = !stop.doneAt;
     if (marking) pendingDone.add(stop.id);
     try {
-      const data = await api('day', { method: 'POST', body: { action: 'done', date: day.date, id: stop.id, done: marking } });
+      const data = await api('day', { method: 'POST', body: { action: 'done', date: day.date, id: stop.id, done: marking, locked: marking && stop.lock && lockChecked.has(stop.id) } });
       pendingDone.delete(stop.id);
+      lockChecked.delete(stop.id);
       showDay(data);
     } catch (error) {
       pendingDone.delete(stop.id);
@@ -634,6 +692,13 @@
   $('bulkDone').onclick = async (event) => {
     const list = pickedStops();
     if (!list.length) { event.preventDefault(); return; }
+    const waiting = unlockedPicked();
+    if (waiting.length) {
+      event.preventDefault();
+      say('dayMsg', `鍵のある店（${waiting.map((s) => s.name).join('、')}）は、施錠を確かめて「施錠した」にチェックしてから完了にしてください。`, true);
+      return;
+    }
+    const lockedIds = list.filter((s) => s.lock && lockChecked.has(s.id)).map((s) => s.id);
     // 文面は押したその時に作る。LINE を開く（リンクの既定の動き）のは止めない
     $('bulkDone').href = lineUrl(doneLines(list).join('\n'));
     const ids = list.map((s) => s.id);
@@ -642,8 +707,8 @@
     await new Promise((resolve) => setTimeout(resolve, 0));
     showDay(day);
     try {
-      const data = await api('day', { method: 'POST', body: { action: 'doneMany', date: day.date, ids } });
-      ids.forEach((id) => pendingDone.delete(id));
+      const data = await api('day', { method: 'POST', body: { action: 'doneMany', date: day.date, ids, lockedIds } });
+      ids.forEach((id) => { pendingDone.delete(id); lockChecked.delete(id); });
       showDay(data);
       showUndo(ids.filter((id) => data.stops.some((st) => st.id === id && st.doneAt)));
       if (data.missing) say('dayMsg', `${data.missing}件は見つからず、完了にできませんでした。画面を読み込み直して確かめてください。`, true);

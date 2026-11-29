@@ -8,6 +8,7 @@
  *   POST {action:'done', date, id, done}          … 完了にする・戻す（時刻はサーバーの日本時間）
  *   POST {action:'doneMany', date, ids, done}     … まとめて完了にする・戻す（done:false で戻す。最大 50 件。見つからない ID は missing に数を返す）
  *   POST {action:'note', date, name, text}        … 配送先の注意点を書く・直す（空で消す）。次の日以降も同じ配送先に出る
+ *   POST {action:'lockMark', date, name, value}   … 鍵の印を手で決める（'あり' / 'なし' / '' で自動）。done・doneMany は locked / lockedIds で施錠確認の時刻も残す
  *   POST {action:'photoAdd', date, name, image}   … 注意点に写真を足す（data:image/jpeg;base64,…。1つの配送先に3枚まで）
  *   POST {action:'photoDelete', date, name, id}   … 注意点の写真を消す（ドライブのごみ箱へ）
  *
@@ -54,7 +55,7 @@ const dayReads = (date) => [read(STOPS, { 日付: date }), read(NOTES)];
 function dayFrom(date, results) {
   const [stops, notes] = results.slice(-2);
   const list = stops.rows.map(stopFromRow).sort((a, b) => a.order - b.order);
-  return withLinks(date, list, notes.rows.map(noteFromRow).filter((n) => n.text || n.photos.length));
+  return withLinks(date, list, notes.rows.map(noteFromRow).filter((n) => n.text || n.photos.length || n.lock));
 }
 
 async function readDay(code, date) {
@@ -119,7 +120,9 @@ export default async function handler(request, response) {
       const id = String(body.id ?? '');
       if (!ID_RE.test(id)) return fail(response, 400, '配送先の指定が正しくありません。');
       const done = body.done !== false;
-      const row = { 配送ID: id, 完了時刻: done ? jstNow().time : '', 完了者: done ? user.name : '' };
+      const time = jstNow().time;
+      // 鍵のある店は、画面で「施錠した」にチェックしてから完了にする。その時刻を残す（取り消したら消す）
+      const row = { 配送ID: id, 完了時刻: done ? time : '', 完了者: done ? user.name : '', 施錠確認: done && body.locked === true ? time : '' };
       const results = await runOps(user.code, [upsert(STOPS, [row], { where: { 日付: date }, onlyExisting: true }), ...dayReads(date)]);
       if (!results[0].updated) return fail(response, 404, 'その配送先が見つかりません。画面を読み込み直してください。');
       return response.status(200).json(dayFrom(date, results));
@@ -132,7 +135,8 @@ export default async function handler(request, response) {
       if (!ids.length || ids.length > 50 || !ids.every((id) => ID_RE.test(id))) return fail(response, 400, '配送先の選び方が正しくありません。');
       const done = body.done !== false;
       const time = jstNow().time;
-      const rows = ids.map((id) => ({ 配送ID: id, 完了時刻: done ? time : '', 完了者: done ? user.name : '' }));
+      const lockedIds = new Set((Array.isArray(body.lockedIds) ? body.lockedIds : []).map(String));
+      const rows = ids.map((id) => ({ 配送ID: id, 完了時刻: done ? time : '', 完了者: done ? user.name : '', 施錠確認: done && lockedIds.has(id) ? time : '' }));
       const results = await runOps(user.code, [upsert(STOPS, rows, { where: { 日付: date }, onlyExisting: true }), ...dayReads(date)]);
       if (!results[0].updated) return fail(response, 404, '選んだ配送先が見つかりません。画面を読み込み直してください。');
       return response.status(200).json({ ...dayFrom(date, results), missing: ids.length - results[0].updated });
@@ -145,6 +149,21 @@ export default async function handler(request, response) {
       if (error) return fail(response, 400, error);
       const now = jstNow();
       const row = { 配送先キー: note.key, 会社名: note.name, 注意点: note.text, 更新者: note.text ? user.name : '', 更新日時: note.text ? `${now.date} ${now.time}` : '' };
+      const results = await runOps(user.code, [upsert(NOTES, [row]), ...dayReads(date)]);
+      return response.status(200).json(dayFrom(date, results));
+    }
+
+    if (action === 'lockMark') {
+      // 鍵の印を手で決める：'あり' / 'なし' / ''（自動に戻す）。次の日以降も同じ配送先に効く
+      const date = body.date;
+      if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
+      const name = String(body.name ?? '').trim().slice(0, 100);
+      const key = placeKey(name);
+      if (!key) return fail(response, 400, '配送先の名前がありません。');
+      const value = ['あり', 'なし', ''].includes(body.value) ? body.value : null;
+      if (value === null) return fail(response, 400, '鍵の印の指定が正しくありません。');
+      const [found] = await runOps(user.code, [read(NOTES, { 配送先キー: key })]);
+      const row = { 配送先キー: key, 鍵: value, ...(found.rows[0] ? {} : { 会社名: name }) };
       const results = await runOps(user.code, [upsert(NOTES, [row]), ...dayReads(date)]);
       return response.status(200).json(dayFrom(date, results));
     }

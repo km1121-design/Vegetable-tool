@@ -17,7 +17,7 @@ export function mergeLoaded(old, picked, { course, newId = newStopId } = {}) {
   const next = (picked ?? []).map((s) => {
     keys.add(sameKey(s));
     const d = done.get(sameKey(s));
-    return { id: newId(), course, run: s.run ?? '', name: s.name, address: s.address, note: s.note ?? '', added: false, doneAt: d?.doneAt ?? '', doneBy: d?.doneBy ?? '' };
+    return { id: newId(), course, run: s.run ?? '', name: s.name, address: s.address, note: s.note ?? '', added: false, doneAt: d?.doneAt ?? '', doneBy: d?.doneBy ?? '', lockAt: d?.lockAt ?? '' };
   });
   for (const s of old ?? []) {
     if (s.added && !keys.has(sameKey(s))) next.push({ ...s, course });
@@ -34,6 +34,6 @@ export function insertStop(old, stop, { after = '', course } = {}) {
   if (list.some((s) => s.id === stop.id)) return null;
   const pos = after === '' || after === null || after === undefined ? list.length : Math.max(0, Math.min(list.length, Number(after)));
   const useCourse = list[0]?.course || course;
-  list.splice(pos, 0, { ...stop, course: useCourse, added: true, doneAt: '', doneBy: '' });
+  list.splice(pos, 0, { ...stop, course: useCourse, added: true, doneAt: '', doneBy: '', lockAt: '' });
   return renumber(list.map((s) => ({ ...s, course: s.course || useCourse })));
 }

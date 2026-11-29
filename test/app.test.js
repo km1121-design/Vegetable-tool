@@ -289,7 +289,7 @@ test('写真：注意点に足すとドライブのフォルダに入り、次�
   const file = drive.files.get(first.photos[0]);
   assert.equal(file.parent.name, '縁 野菜配送 写真');
   assert.equal(file.blob.mime, 'image/jpeg');
-  assert.deepEqual(tab('注意点').rows[0], ['配送先キー', '会社名', '注意点', '更新者', '更新日時', '写真']);
+  assert.deepEqual(tab('注意点').rows[0], ['配送先キー', '会社名', '注意点', '更新者', '更新日時', '写真', '鍵']);
 
   // 見る（ログインした人なら誰でも）
   const seen = await call(photo, { token: suzuki, method: 'GET', url: `/api/photo?id=${first.photos[0]}` });
@@ -345,6 +345,29 @@ test('写真のフォルダは ID で覚える：名前を変えても・同じ�
   const fresh = drive.files.get(third.data.stops[1].photos[2]).parent;
   assert.notEqual(fresh, old);
   assert.equal(props.PHOTO_FOLDER_ID, fresh.getId());
+});
+
+test('setupPhotos は、作る・消すの許可まで確かめる（足りなければ分かる文でエラー）', () => {
+  const { context, drive } = loadAppsScript(USERS);
+  context.setupPhotos();
+  const files = [...drive.files.values()];
+  assert.equal(files.length, 1, '試しのファイルを1つ作り');
+  assert.equal(files[0].trashed, true, 'すぐごみ箱に移す');
+
+  // 「見るだけ」の許可だと、作るところで止まる
+  const folder = files[0].parent;
+  folder.createFile = () => { throw new Error('You do not have permission to call DriveApp.Folder.createFile.'); };
+  assert.throws(() => context.setupPhotos(), /作る許可がありません。デプロイした人のアカウント.*すべてのファイルの表示、編集、作成、削除/s);
+});
+
+test('スクリプトの設定に、使う許可（このシート・ドライブ）を書いている', () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL('../apps-script/appsscript.json', import.meta.url), 'utf8'));
+  // これまで自動で許可されていた範囲と同じ（増やすと許可の押し直しが要り、その間アプリが止まる）
+  assert.deepEqual(manifest.oauthScopes, [
+    'https://www.googleapis.com/auth/spreadsheets',
+    'https://www.googleapis.com/auth/drive',
+  ]);
+  assert.equal(manifest.webapp.executeAs, 'USER_DEPLOYING');
 });
 
 test('写真：形の違うもの・大きすぎるもの・フォルダの外のファイルは断る', async () => {
@@ -406,6 +429,66 @@ test('まとめて完了：選んだ配送先を1回で完了にする', async (
   assert.equal((await call(day, { token: yamada, body: { action: 'doneMany', date, ids: [] } })).status, 400);
   assert.equal((await call(day, { token: yamada, body: { action: 'doneMany', date, ids: ['bad id!'] } })).status, 400);
   assert.equal((await call(day, { token: yamada, body: { action: 'doneMany', date, ids: Array.from({ length: 51 }, (u, i) => `id${100000 + i}`) } })).status, 400);
+});
+
+test('鍵：備考・注意点の言葉で自動で印が付き、手で付け外しすると次の日も効く', async () => {
+  assert.equal(route.looksLocked('9時まで キーボックス 0000'), true);
+  assert.equal(route.looksLocked('', '鍵あり'), true);
+  assert.equal(route.looksLocked('セコム解除してから'), true);
+  assert.equal(route.looksLocked('扉前に置き配可', ''), false);
+
+  const { tab } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const suzuki = await signIn('3333');
+  const date = '2026-11-24';
+  const saved = await call(day, { token: yamada, body: { action: 'save', date, items: LIST_A } });
+  assert.deepEqual(saved.data.stops.map((s) => s.lock), [true, false, false, false], 'キーボックスの店だけ自動で印');
+  assert.equal(saved.data.stops[0].lockMark, '');
+
+  // 注意点に「鍵」と書くと印が付く
+  const noted = await call(day, { token: yamada, body: { action: 'note', date, name: '見本食堂', text: '鍵は裏口のポスト' } });
+  assert.equal(noted.data.stops[1].lock, true);
+
+  // 手で外す・付ける（次の日・別の人にも効く。注意点の文は消えない）
+  const off = await call(day, { token: yamada, body: { action: 'lockMark', date, name: '見本食堂', value: 'なし' } });
+  assert.equal(off.status, 200);
+  assert.equal(off.data.stops[1].lock, false);
+  assert.equal(off.data.stops[1].lockMark, 'なし');
+  assert.equal(off.data.stops[1].caution, '鍵は裏口のポスト');
+  const on = await call(day, { token: yamada, body: { action: 'lockMark', date, name: '見本ビル 2F', value: 'あり' } });
+  assert.equal(on.data.stops[3].lock, true);
+  const row = tab('注意点').rows.find((r) => r[1] === '見本ビル 2F');
+  assert.equal(row.at(-1), 'あり');
+  assert.equal(row[2], '', '注意点の文は空のまま');
+
+  const next = await call(day, { token: suzuki, body: { action: 'save', date: '2026-11-26', items: LIST_A } });
+  assert.deepEqual(next.data.stops.map((s) => s.lock), [true, false, false, true]);
+  // 自動に戻す
+  const auto = await call(day, { token: suzuki, body: { action: 'lockMark', date: '2026-11-26', name: '見本食堂', value: '' } });
+  assert.equal(auto.data.stops[1].lock, true);
+  assert.equal(auto.data.stops[1].lockMark, '');
+
+  assert.equal((await call(day, { token: yamada, body: { action: 'lockMark', date, name: '見本食堂', value: 'はい' } })).status, 400);
+  assert.equal((await call(day, { token: yamada, body: { action: 'lockMark', date, name: ' ', value: 'あり' } })).status, 400);
+});
+
+test('鍵：施錠した印つきで完了にすると時刻が残り、取り消すと消える（まとめて完了も）', async () => {
+  const { tab } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const date = '2026-11-24';
+  const saved = await call(day, { token: yamada, body: { action: 'save', date, items: LIST_A } });
+  const [a, b, c, d] = saved.data.stops;
+  const done = await call(day, { token: yamada, body: { action: 'done', date, id: a.id, locked: true } });
+  assert.match(done.data.stops[0].lockAt, /^\d{2}:\d{2}$/);
+  assert.equal(tab('配送').rows[0].at(-1), '施錠確認');
+  const undo = await call(day, { token: yamada, body: { action: 'done', date, id: a.id, done: false, locked: true } });
+  assert.equal(undo.data.stops[0].lockAt, '');
+  assert.equal(undo.data.stops[0].doneAt, '');
+
+  const many = await call(day, { token: yamada, body: { action: 'doneMany', date, ids: [a.id, b.id, c.id], lockedIds: [a.id, d.id] } });
+  assert.deepEqual(many.data.stops.map((s) => Boolean(s.lockAt)), [true, false, false, false], '選んでいない店には付けない');
+  const back = await call(day, { token: yamada, body: { action: 'doneMany', date, ids: [a.id], done: false } });
+  assert.equal(back.data.stops[0].lockAt, '');
 });
 
 test('配送の API は入力を確かめる', async () => {
