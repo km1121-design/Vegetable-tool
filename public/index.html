@@ -135,7 +135,6 @@
       <p class="msg" id="dayMsg"></p>
       <p class="msg" id="undoRow" hidden><span id="undoText"></span> <button class="plain" id="undoLast">まとめて取り消す</button></p>
       <div class="back" id="backCard" hidden></div>
-      <div class="links" id="routes"></div>
       <div id="stops"></div>
     </section>
 
@@ -249,12 +248,6 @@
     $('progress').textContent = data.stops.length ? `完了 ${done} / ${data.stops.length} 件` : '';
     if (!data.stops.length) say('dayMsg', 'この日の配送先はまだありません。下の「配送リストを読み込む」から PDF を選んでください。');
 
-    const links = [];
-    if (data.restRoutes.length) {
-      links.push(...data.restRoutes.map((r, i) => el('a', { className: 'btn', href: r.url, target: '_blank', rel: 'noopener', textContent: `今いる場所から残りを道案内（${i + 1}）` })));
-    }
-    links.push(...data.routes.map((r) => el('a', { className: 'btn', href: r.url, target: '_blank', rel: 'noopener', textContent: `出発地点からまとめて道案内（${r.from}〜${r.to} 件目）` })));
-    $('routes').replaceChildren(...links);
     renderBack(data);
 
     $('stops').replaceChildren(...data.stops.map((s) => {
