@@ -294,7 +294,7 @@ test('写真：注意点に足すとドライブのフォルダに入り、次�
   const file = drive.files.get(first.photos[0]);
   assert.equal(file.parent.name, '縁 野菜配送 写真');
   assert.equal(file.blob.mime, 'image/jpeg');
-  assert.deepEqual(tab('注意点').rows[0], ['配送先キー', '会社名', '注意点', '更新者', '更新日時', '写真', '鍵']);
+  assert.deepEqual(tab('注意点').rows[0], ['配送先キー', '会社名', '注意点', '更新者', '更新日時', '写真', '鍵', '位置']);
 
   // 見る（ログインした人なら誰でも）
   const seen = await call(photo, { token: suzuki, method: 'GET', url: `/api/photo?id=${first.photos[0]}` });
@@ -463,7 +463,7 @@ test('鍵：備考・注意点の言葉で自動で印が付き、手で付け�
   const on = await call(day, { token: yamada, body: { action: 'lockMark', date, name: '見本ビル 2F', value: 'あり' } });
   assert.equal(on.data.stops[3].lock, true);
   const row = tab('注意点').rows.find((r) => r[1] === '見本ビル 2F');
-  assert.equal(row.at(-1), 'あり');
+  assert.equal(row[tab('注意点').rows[0].indexOf('鍵')], 'あり');
   assert.equal(row[2], '', '注意点の文は空のまま');
 
   const next = await call(day, { token: suzuki, body: { action: 'save', date: '2026-11-26', items: LIST_A } });
@@ -548,6 +548,56 @@ test('戻り時間の予測：Google の道路の所要時間 → 使えなけ�
     delete process.env.GOOGLE_ROUTES_KEY;
     globalThis.fetch = sheetFetch;
   }
+});
+
+test('行き先の位置：Google マップのリンクで直すと、道案内がその位置へ向かい、次の日も効く', async () => {
+  assert.equal(route.parsePin(' 35.708461, 139.733663 '), '35.708461,139.733663');
+  assert.equal(route.parsePin('３５.７０８４６１，１３９.７３３６６３'.replace('，', ',')), '35.708461,139.733663');
+  assert.equal(route.parsePin('0,0'), '');
+  assert.equal(route.pinFromMapsUrl('https://maps.google.com/?q=35.708461,139.733663&entry=gps'), '35.708461,139.733663');
+  assert.equal(route.pinFromMapsUrl('https://www.google.com/maps/place/%E8%A6%8B%E6%9C%AC/@35.7,139.7,17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d35.708461!4d139.733663'), '35.708461,139.733663');
+  assert.equal(route.pinFromMapsUrl('https://example.com/?q=35.7,139.7'), '', 'Google 以外は読まない');
+  assert.equal(route.isShortMapsUrl('https://goo.gl/maps/abc'), true);
+  assert.equal(route.isShortMapsUrl('https://evil.example/maps/abc'), false);
+
+  const { tab } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const date = '2026-11-24';
+  await call(day, { token: yamada, body: { action: 'save', date, items: LIST_A } });
+
+  const sheetFetch = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (target, options = {}) => {
+    if (String(target).startsWith('https://goo.gl/')) {
+      asked.push(String(target));
+      return { status: 302, headers: { get: (k) => (k.toLowerCase() === 'location' ? 'https://maps.google.com/?q=35.708461,139.733663&entry=gps' : null) } };
+    }
+    return sheetFetch(target, options);
+  };
+  try {
+    const set = await call(day, { token: yamada, body: { action: 'pin', date, name: '見本食堂', value: 'https://goo.gl/maps/9awExample?g_st=ac' } });
+    assert.equal(set.status, 200);
+    assert.equal(asked.length, 1);
+    const shop = set.data.stops[1];
+    assert.equal(shop.pin, '35.708461,139.733663');
+    assert.ok(shop.mapUrl.includes('destination=35.708461%2C139.733663'), '道案内は位置へ');
+    assert.ok(set.data.routes[0].url.includes('35.708461%2C139.733663'), 'まとめての道案内も位置を通る');
+    assert.equal(shop.address, '東京都豊島区見本２丁目２−２', '住所はそのまま');
+    const row = tab('注意点').rows.find((r) => r[1] === '見本食堂');
+    assert.equal(row[tab('注意点').rows[0].indexOf('位置')], '35.708461,139.733663');
+  } finally {
+    globalThis.fetch = sheetFetch;
+  }
+  // 次の日も効く
+  const next = await call(day, { token: yamada, body: { action: 'save', date: '2026-11-26', items: LIST_A } });
+  assert.ok(next.data.stops[1].mapUrl.includes('35.708461'));
+  // 住所に戻す
+  const back = await call(day, { token: yamada, body: { action: 'pin', date: '2026-11-26', name: '見本食堂', value: '' } });
+  assert.equal(back.data.stops[1].pin, '');
+  assert.ok(back.data.stops[1].mapUrl.includes(encodeURIComponent('東京都豊島区')));
+  // 読めないものは断る
+  assert.equal((await call(day, { token: yamada, body: { action: 'pin', date, name: '見本食堂', value: 'https://example.com/x' } })).status, 400);
+  assert.equal((await call(day, { token: yamada, body: { action: 'pin', date, name: '見本食堂', value: '35.7,139.7' } })).status, 200, '緯度,経度 はそのまま');
 });
 
 test('配送の API は入力を確かめる', async () => {

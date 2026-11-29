@@ -8,6 +8,7 @@
  *   POST {action:'done', date, id, done}          … 完了にする・戻す（時刻はサーバーの日本時間）
  *   POST {action:'doneMany', date, ids, done}     … まとめて完了にする・戻す（done:false で戻す。最大 50 件。見つからない ID は missing に数を返す）
  *   POST {action:'note', date, name, text}        … 配送先の注意点を書く・直す（空で消す）。次の日以降も同じ配送先に出る
+ *   POST {action:'pin', date, name, value}       … 道案内の行き先を直す（Google マップのリンク・「緯度,経度」。'' で住所に戻す）
  *   POST {action:'lockMark', date, name, value}   … 鍵の印を手で決める（'あり' / 'なし' / '' で自動）。done・doneMany は locked / lockedIds で施錠確認の時刻も残す
  *   POST {action:'photoAdd', date, name, image}   … 注意点に写真を足す（data:image/jpeg;base64,…。1つの配送先に3枚まで）
  *   POST {action:'photoDelete', date, name, id}   … 注意点の写真を消す（ドライブのごみ箱へ）
@@ -23,6 +24,7 @@ import { mergeLoaded, insertStop, newStopId } from '../src/domain/day.js';
 import {
   DEPARTURE, DEPARTURE_NAME, COURSES, courseForDate, isCourse, isDate, jstNow,
   parseListItems, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
+  parsePin, pinFromMapsUrl, isShortMapsUrl, goalOf,
   placeKey, cleanPhoto, MAX_PHOTOS,
 } from '../src/domain/route.js';
 
@@ -31,7 +33,7 @@ const MAX_ITEMS = 20000;
 const fail = (response, status, error) => response.status(status).json({ code: status === 400 ? 'invalid' : 'server', error });
 
 function withLinks(date, stops, notes) {
-  const list = attachNotes(stops, notes).map((s, i) => ({ ...s, no: i + 1, mapUrl: directionsLink(s.address) }));
+  const list = attachNotes(stops, notes).map((s, i) => ({ ...s, no: i + 1, mapUrl: directionsLink(goalOf(s)) }));
   const left = list.filter((s) => !s.doneAt);
   return {
     date,
@@ -43,13 +45,33 @@ function withLinks(date, stops, notes) {
     homeUrl: directionsLink(DEPARTURE),
     stops: list,
     // 出発地点から順にまわる道案内
-    routes: routeLinks(list.map((s) => s.address)),
+    routes: routeLinks(list.map(goalOf)),
     // 途中からは、今いる場所から残りの配送先を順にまわる道案内
-    restRoutes: left.length && left.length < list.length ? routeLinks(left.map((s) => s.address), { from: '' }) : [],
+    restRoutes: left.length && left.length < list.length ? routeLinks(left.map(goalOf), { from: '' }) : [],
   };
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{6,40}$/;
+
+/** 「緯度,経度」・Google マップのリンク・共有の短いリンク（行き先を3回までたどる）から位置を読む。 */
+async function resolvePin(value) {
+  const direct = parsePin(value) || pinFromMapsUrl(value);
+  if (direct) return direct;
+  let url = value;
+  for (let hop = 0; hop < 3 && isShortMapsUrl(url); hop += 1) {
+    try {
+      const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(8000) });
+      const next = res.headers.get('location');
+      if (!next) return '';
+      url = new URL(next, url).toString();
+    } catch {
+      return '';
+    }
+    const pin = pinFromMapsUrl(url);
+    if (pin) return pin;
+  }
+  return '';
+}
 
 /** その日の配送先と注意点を読む op（書き込みの後ろに付けて、1回の呼び出しで最新を返す）。 */
 const dayReads = (date) => [read(STOPS, { 日付: date }), read(NOTES)];
@@ -58,7 +80,7 @@ const dayReads = (date) => [read(STOPS, { 日付: date }), read(NOTES)];
 function dayFrom(date, results) {
   const [stops, notes] = results.slice(-2);
   const list = stops.rows.map(stopFromRow).sort((a, b) => a.order - b.order);
-  return withLinks(date, list, notes.rows.map(noteFromRow).filter((n) => n.text || n.photos.length || n.lock));
+  return withLinks(date, list, notes.rows.map(noteFromRow).filter((n) => n.text || n.photos.length || n.lock || n.pin));
 }
 
 async function readDay(code, date) {
@@ -167,6 +189,22 @@ export default async function handler(request, response) {
       if (value === null) return fail(response, 400, '鍵の印の指定が正しくありません。');
       const [found] = await runOps(user.code, [read(NOTES, { 配送先キー: key })]);
       const row = { 配送先キー: key, 鍵: value, ...(found.rows[0] ? {} : { 会社名: name }) };
+      const results = await runOps(user.code, [upsert(NOTES, [row]), ...dayReads(date)]);
+      return response.status(200).json(dayFrom(date, results));
+    }
+
+    if (action === 'pin') {
+      // 道案内の行き先を直す：Google マップのリンク（短い共有リンクも）か「緯度,経度」。'' で住所に戻す。次の日以降も効く
+      const date = body.date;
+      if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
+      const name = String(body.name ?? '').trim().slice(0, 100);
+      const key = placeKey(name);
+      if (!key) return fail(response, 400, '配送先の名前がありません。');
+      const value = String(body.value ?? '').trim().slice(0, 2000);
+      const pin = value ? await resolvePin(value) : '';
+      if (value && !pin) return fail(response, 400, 'その場所を読み取れませんでした。Google マップで場所を長押しして出る「共有」のリンクか、「35.708461,139.733663」の形で入れてください。');
+      const [found] = await runOps(user.code, [read(NOTES, { 配送先キー: key })]);
+      const row = { 配送先キー: key, 位置: pin, ...(found.rows[0] ? {} : { 会社名: name }) };
       const results = await runOps(user.code, [upsert(NOTES, [row]), ...dayReads(date)]);
       return response.status(200).json(dayFrom(date, results));
     }

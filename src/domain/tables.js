@@ -15,7 +15,7 @@ export const PAYS = {
 
 export const NOTES = {
   tab: '注意点',
-  header: ['配送先キー', '会社名', '注意点', '更新者', '更新日時', '写真', '鍵'],
+  header: ['配送先キー', '会社名', '注意点', '更新者', '更新日時', '写真', '鍵', '位置'],
 };
 
 /** シートの行（{列名: 文字}）→ 画面に返す配送先。 */
@@ -65,6 +65,8 @@ export function noteFromRow(r) {
     photos: String(r['写真'] ?? '').split(',').map((id) => id.trim()).filter(Boolean),
     // 鍵の印を手で決めたとき：「あり」「なし」。空なら備考・注意点の言葉で自動
     lock: String(r['鍵'] ?? '').trim(),
+    // 道案内の行き先を住所の代わりに使う位置（「緯度,経度」）。空なら住所
+    pin: String(r['位置'] ?? '').trim(),
   };
 }
 
