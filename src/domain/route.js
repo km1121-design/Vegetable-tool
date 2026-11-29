@@ -9,6 +9,8 @@
 
 /** 出発地点（毎回同じ）。 */
 export const DEPARTURE = '〒175-0082 東京都板橋区高島平７丁目３５−３ メゾン新高島平';
+/** 出発地点の呼び名（LINE の報告に使う）。 */
+export const DEPARTURE_NAME = 'メゾン新高島平';
 
 /** コースと使う曜日（0=日 … 6=土）。 */
 export const COURSES = [

@@ -191,6 +191,9 @@ test('PDF を読み込んで保存 → 完了 → 追加 → 読み込み直し�
   assert.deepEqual(saved.data.stops.map((s) => s.no), [1, 2, 3, 4]);
   assert.equal(saved.data.routes.length, 1);
   assert.ok(saved.data.stops[0].mapUrl.includes('destination='));
+  assert.equal(saved.data.departureName, 'メゾン新高島平');
+  assert.ok(saved.data.homeUrl.includes(encodeURIComponent('東京都板橋区高島平７丁目３５−３')), '戻りの道案内は出発地点あて');
+  assert.ok(!saved.data.homeUrl.includes('origin='), '戻りは今いる場所から');
 
   // 2件目を完了に
   const second = saved.data.stops[1];
