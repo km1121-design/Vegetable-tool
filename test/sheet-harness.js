@@ -47,14 +47,21 @@ export function loadAppsScript(users, { url = process.env.APPS_SCRIPT_URL, token
     getSheetByName: (n) => sheets.find((sheet) => sheet.getName() === n) ?? null,
     insertSheet: (n) => { const sheet = makeSheet(n); sheets.push(sheet); return sheet; },
   };
+  const drive = makeDrive();
   const context = {
     console,
     // 合言葉はスクリプト プロパティから読む（本物と同じ）
+    // ドライブの模擬（フォルダとファイル。files でのぞける）
+    DriveApp: drive,
+    Logger: { log() {} },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (key) => (key === 'TOKEN' ? token : null) }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     Session: { getScriptTimeZone: () => 'Asia/Tokyo' },
     SpreadsheetApp: { getActiveSpreadsheet: () => book },
     Utilities: {
+      base64Decode: (text) => [...Buffer.from(text, 'base64')],
+      base64Encode: (bytes) => Buffer.from(bytes).toString('base64'),
+      newBlob: (bytes, mime, name) => ({ bytes, mime, name }),
       formatDate: (date, tz, format) => {
         const iso = new Date(date.getTime() + 9 * 3600e3).toISOString();
         return format === 'HH:mm' ? iso.slice(11, 16) : iso.slice(0, 10);
@@ -71,7 +78,46 @@ export function loadAppsScript(users, { url = process.env.APPS_SCRIPT_URL, token
     const text = options.method === 'POST' ? context.doPost({ postData: { contents: options.body } }) : context.doGet();
     return { status: 200, text: async () => text };
   };
-  return { sheets, context, tab: (n) => book.getSheetByName(n) };
+  return { sheets, context, drive, tab: (n) => book.getSheetByName(n) };
+}
+
+/** ドライブの模擬。フォルダとファイルを持ち、getParents でフォルダを返す。 */
+export function makeDrive() {
+  let seq = 0;
+  const folders = [];
+  const files = new Map();
+  const iter = (list) => { let i = 0; return { hasNext: () => i < list.length, next: () => list[i++] }; };
+  const makeFolder = (name) => {
+    const folder = {
+      id: `folder${++seq}xxxxxx`, name,
+      getId: () => folder.id,
+      getName: () => folder.name,
+      createFile: (blob) => {
+        const id = `file${++seq}xxxxxxxxxx`;
+        const file = {
+          id, blob, trashed: false, parent: folder,
+          getId: () => id,
+          getMimeType: () => blob.mime,
+          getBlob: () => ({ getBytes: () => blob.bytes }),
+          getParents: () => iter([folder]),
+          setTrashed: (v) => { file.trashed = v; },
+        };
+        files.set(id, file);
+        return file;
+      },
+    };
+    folders.push(folder);
+    return folder;
+  };
+  return {
+    files,
+    folders,
+    getFoldersByName: (name) => iter(folders.filter((f) => f.name === name)),
+    createFolder: (name) => makeFolder(name),
+    getFileById: (id) => { if (!files.has(id)) throw new Error('not found'); return files.get(id); },
+    /** 写真のフォルダの外にあるファイル（読めてはいけない）を作る。 */
+    outsideFile: () => makeFolder('ほかのフォルダ').createFile({ bytes: [1, 2, 3], mime: 'image/jpeg', name: 'secret' }),
+  };
 }
 
 /** api/*.js を (request, response) の形で呼ぶ。 */
