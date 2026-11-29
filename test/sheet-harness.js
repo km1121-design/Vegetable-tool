@@ -48,13 +48,15 @@ export function loadAppsScript(users, { url = process.env.APPS_SCRIPT_URL, token
     insertSheet: (n) => { const sheet = makeSheet(n); sheets.push(sheet); return sheet; },
   };
   const drive = makeDrive();
+  // スクリプト プロパティ（合言葉はここから読む。本物と同じ）
+  const props = token == null ? {} : { TOKEN: token };
   const context = {
     console,
     // 合言葉はスクリプト プロパティから読む（本物と同じ）
     // ドライブの模擬（フォルダとファイル。files でのぞける）
     DriveApp: drive,
     Logger: { log() {} },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (key) => (key === 'TOKEN' ? token : null) }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (key) => (key in props ? props[key] : null), setProperty: (key, value) => { props[key] = String(value); } }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     Session: { getScriptTimeZone: () => 'Asia/Tokyo' },
     SpreadsheetApp: { getActiveSpreadsheet: () => book },
@@ -78,7 +80,7 @@ export function loadAppsScript(users, { url = process.env.APPS_SCRIPT_URL, token
     const text = options.method === 'POST' ? context.doPost({ postData: { contents: options.body } }) : context.doGet();
     return { status: 200, text: async () => text };
   };
-  return { sheets, context, drive, tab: (n) => book.getSheetByName(n) };
+  return { sheets, context, drive, props, tab: (n) => book.getSheetByName(n) };
 }
 
 /** ドライブの模擬。フォルダとファイルを持ち、getParents でフォルダを返す。 */
@@ -89,9 +91,10 @@ export function makeDrive() {
   const iter = (list) => { let i = 0; return { hasNext: () => i < list.length, next: () => list[i++] }; };
   const makeFolder = (name) => {
     const folder = {
-      id: `folder${++seq}xxxxxx`, name,
+      id: `folder${++seq}xxxxxx`, name, trashed: false,
       getId: () => folder.id,
       getName: () => folder.name,
+      isTrashed: () => folder.trashed,
       createFile: (blob) => {
         const id = `file${++seq}xxxxxxxxxx`;
         const file = {
@@ -114,6 +117,7 @@ export function makeDrive() {
     folders,
     getFoldersByName: (name) => iter(folders.filter((f) => f.name === name)),
     createFolder: (name) => makeFolder(name),
+    getFolderById: (id) => { const f = folders.find((x) => x.id === id); if (!f) throw new Error('not found'); return f; },
     getFileById: (id) => { if (!files.has(id)) throw new Error('not found'); return files.get(id); },
     /** 写真のフォルダの外にあるファイル（読めてはいけない）を作る。 */
     outsideFile: () => makeFolder('ほかのフォルダ').createFile({ bytes: [1, 2, 3], mime: 'image/jpeg', name: 'secret' }),

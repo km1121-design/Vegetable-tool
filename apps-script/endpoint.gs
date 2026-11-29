@@ -20,6 +20,7 @@
  *
  * 写真（v4）：配送先の注意点に付ける写真は、この Google アカウントのドライブの「縁 野菜配送 写真」フォルダに置く。
  *   読む・消すのはこのフォルダの中のファイルだけ（ほかのファイルは読めない）。
+ *   フォルダは ID で覚える（v5。スクリプト プロパティ PHOTO_FOLDER_ID）ので、名前を変えても移しても大丈夫。
  *   はじめて使う前に、エディタで setupPhotos を1回実行して「許可」を押す（ドライブを使う許可が要る）。
  *
  * いま使っているタブ（列の一覧はサーバー側 src/domain/tables.js が正）
@@ -29,7 +30,7 @@
  * 合言葉はスクリプト プロパティとホスティングの環境変数にだけ置く。コード・GitHub・チャットには書かない。
  */
 
-const SCRIPT_VERSION = 4;
+const SCRIPT_VERSION = 5;
 
 /** 合言葉。コードには書かず、スクリプト プロパティ TOKEN から読む（自動で書き換えても消えないように）。 */
 function token_() {
@@ -147,9 +148,34 @@ function setupPhotos() {
   Logger.log('写真のフォルダ: ' + folder.getName());
 }
 
+/**
+ * 写真のフォルダ。ID をスクリプト プロパティ PHOTO_FOLDER_ID に覚えて、ID で開く
+ * （名前を変えても・移しても・同じ名前のフォルダがほかにあっても大丈夫なように）。
+ * 覚えた ID が無いときは、名前で探したもの（v4 で作ったフォルダ）を使い、無ければ作る。
+ * 覚えたフォルダが消えた・ごみ箱に入ったときは、作り直して覚え直す。
+ */
 function photoFolder_() {
-  const found = DriveApp.getFoldersByName(PHOTO_FOLDER);
-  return found.hasNext() ? found.next() : DriveApp.createFolder(PHOTO_FOLDER);
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('PHOTO_FOLDER_ID');
+  if (id) {
+    try {
+      const folder = DriveApp.getFolderById(id);
+      if (!folder.isTrashed()) return folder;
+    } catch (err) {
+      // 消えていたら下で作り直す
+    }
+  }
+  let folder = null;
+  if (!id) {
+    const found = DriveApp.getFoldersByName(PHOTO_FOLDER);
+    while (found.hasNext()) {
+      const candidate = found.next();
+      if (!candidate.isTrashed()) { folder = candidate; break; }
+    }
+  }
+  if (!folder) folder = DriveApp.createFolder(PHOTO_FOLDER);
+  props.setProperty('PHOTO_FOLDER_ID', folder.getId());
+  return folder;
 }
 
 /** 写真のフォルダの中のファイルだけ返す。ほかのファイルなら断る。 */

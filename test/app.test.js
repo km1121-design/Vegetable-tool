@@ -321,6 +321,32 @@ test('写真：注意点に足すとドライブのフォルダに入り、次�
   assert.equal((await call(day, { token: suzuki, body: { action: 'photoDelete', date: '2026-11-24', name: '見本商店 一号店', id: first.photos[0] } })).status, 404);
 });
 
+test('写真のフォルダは ID で覚える：名前を変えても・同じ名前のフォルダがあっても、前の写真が見られる', async () => {
+  const { drive, props } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  // v4 で名前で作ったフォルダがすでにある（ID はまだ覚えていない）
+  const old = drive.createFolder('縁 野菜配送 写真');
+  await call(day, { token: yamada, body: { action: 'save', date: '2026-11-24', items: LIST_A } });
+  const added = await call(day, { token: yamada, body: { action: 'photoAdd', date: '2026-11-24', name: '見本食堂', image: JPEG } });
+  const id = added.data.stops[1].photos[0];
+  assert.equal(drive.files.get(id).parent, old, '名前で見つけた今のフォルダを使う');
+  assert.equal(props.PHOTO_FOLDER_ID, old.getId(), 'その ID を覚える');
+
+  // 名前を変える・同じ名前のフォルダをもう1つ作る → 前の写真も見られ、新しい写真も同じフォルダに入る
+  old.name = '縁 写真（移動・改名した）';
+  drive.createFolder('縁 野菜配送 写真');
+  assert.equal((await call(photo, { token: yamada, method: 'GET', url: `/api/photo?id=${id}` })).status, 200);
+  const again = await call(day, { token: yamada, body: { action: 'photoAdd', date: '2026-11-24', name: '見本食堂', image: JPEG } });
+  assert.equal(drive.files.get(again.data.stops[1].photos[1]).parent, old);
+
+  // フォルダをごみ箱に入れたら、作り直して覚え直す
+  old.trashed = true;
+  const third = await call(day, { token: yamada, body: { action: 'photoAdd', date: '2026-11-24', name: '見本食堂', image: JPEG } });
+  const fresh = drive.files.get(third.data.stops[1].photos[2]).parent;
+  assert.notEqual(fresh, old);
+  assert.equal(props.PHOTO_FOLDER_ID, fresh.getId());
+});
+
 test('写真：形の違うもの・大きすぎるもの・フォルダの外のファイルは断る', async () => {
   const { drive, context } = loadAppsScript(USERS);
   const yamada = await signIn('1111');
