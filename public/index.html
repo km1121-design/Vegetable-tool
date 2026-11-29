@@ -76,6 +76,8 @@
   .lockCheck input { width: 22px; height: 22px; margin: 0; flex: none; }
   .lockCheck.ok { border-color: #2e7d32; background: color-mix(in srgb, #2e7d32 10%, var(--card)); }
   a.btn.wait { background: var(--card); color: var(--muted); border-style: dashed; }
+  .stop.folded { padding: 6px 6px 6px 0; }
+  button.fold { display: block; margin: 2px 0 0 2.5em; padding: 2px 0; font-size: 13px; color: var(--muted); }
   .stop.picked { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
   #bulkBar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; gap: 8px; align-items: center;
     background: var(--card); border-top: 1px solid var(--line);
@@ -269,6 +271,15 @@
           renderBulk();
         };
         head.append(el('label', { className: 'pick' }, check, '選ぶ'));
+      }
+      // 完了した店はたたむ（1行だけ）。押すとひらく
+      if (s.doneAt) {
+        const open = openDone.has(s.id);
+        const fold = el('button', { type: 'button', className: 'plain fold', textContent: open ? `完了 ${s.doneAt} ・ たたむ ▴` : `✓ 完了 ${s.doneAt} ・ ひらく ▾` });
+        fold.setAttribute('aria-expanded', String(open));
+        fold.onclick = () => { if (open) openDone.delete(s.id); else openDone.add(s.id); showDay(day); };
+        box.append(fold);
+        if (!open) { box.classList.add('folded'); box.querySelector('.addr').hidden = true; return box; }
       }
       if (s.note) box.append(el('div', { className: 'note', textContent: s.note }));
       if (s.caution || s.photos.length) {
@@ -525,6 +536,8 @@
   const FINAL_LINES = ['本日の配送全て完了いたしました。', 'お疲れ様でした。'];
   /** まとめて完了に選んだ配送先の ID。 */
   const picked = new Set();
+  /** ひらいている完了済みの配送先の ID（完了した店はふだんたたむ）。 */
+  const openDone = new Set();
   /** 「施錠した」にチェックした（まだ完了にしていない）鍵のある店の ID。 */
   const lockChecked = new Set();
   /** 選んだうち、施錠の確認がまだの鍵のある店。 */
