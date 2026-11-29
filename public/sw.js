@@ -5,7 +5,7 @@
  *   - /api/ と、ほかのサイト（pdf.js・LINE・Google マップ）は覚えない・さわらない
  * 中身を変えたら CACHE の番号を上げる（古い覚えを消す）。
  */
-const CACHE = 'enishi-v6';
+const CACHE = 'enishi-v7';
 const SHELL = ['/', '/manual', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
