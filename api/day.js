@@ -8,6 +8,7 @@
  *   POST {action:'done', date, id, done}          … 完了にする・戻す（時刻はサーバーの日本時間）
  *   POST {action:'doneMany', date, ids, done}     … まとめて完了にする・戻す（done:false で戻す。最大 50 件。見つからない ID は missing に数を返す）
  *   POST {action:'note', date, name, text}        … 配送先の注意点を書く・直す（空で消す）。次の日以降も同じ配送先に出る
+ *   POST {action:'move', date, id, dir}          … 同じ便の隣と入れ替える（-1 上へ／1 下へ）。その便の順番を「並び順」タブに標準として覚え、次に読み込むときに当てる
  *   POST {action:'pin', date, name, value}       … 道案内の行き先を直す（Google マップのリンク・「緯度,経度」。'' で住所に戻す）
  *   POST {action:'lockMark', date, name, value}   … 鍵の印を手で決める（'あり' / 'なし' / '' で自動）。done・doneMany は locked / lockedIds で施錠確認の時刻も残す
  *   POST {action:'photoAdd', date, name, image}   … 注意点に写真を足す（data:image/jpeg;base64,…。1つの配送先に3枚まで）
@@ -19,8 +20,8 @@
 
 import { requireUser } from '../src/auth/users.js';
 import { runOps, read, upsert, replace } from '../src/storage/sheet.js';
-import { STOPS, NOTES, stopFromRow, stopToRow, noteFromRow } from '../src/domain/tables.js';
-import { mergeLoaded, insertStop, newStopId } from '../src/domain/day.js';
+import { STOPS, NOTES, ORDERS, stopFromRow, stopToRow, noteFromRow, orderFromRow } from '../src/domain/tables.js';
+import { mergeLoaded, insertStop, newStopId, applySavedOrder, orderKey } from '../src/domain/day.js';
 import {
   DEPARTURE, DEPARTURE_NAME, COURSES, courseForDate, isCourse, isDate, jstNow,
   parseListItems, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
@@ -117,8 +118,11 @@ export default async function handler(request, response) {
       const date = body.date;
       if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
       const course = isCourse(body.course) ? body.course : courseForDate(date);
-      const { stops: old } = await readDay(user.code, date);
-      const next = mergeLoaded(old, picked, { course });
+      const [stopsNow, , ordersNow] = await runOps(user.code, [...dayReads(date), read(ORDERS)]);
+      const old = stopsNow.rows.map(stopFromRow).sort((a, b) => a.order - b.order);
+      // 便ごとの並び順の標準（入れ替えた順番）があれば当てる
+      const ordered = applySavedOrder(picked, ordersNow.rows.map(orderFromRow), course, placeKey);
+      const next = mergeLoaded(old, ordered, { course });
       const results = await runOps(user.code, [replace(STOPS, { 日付: date }, next.map((s) => stopToRow(s, date))), ...dayReads(date)]);
       return response.status(200).json(dayFrom(date, results));
     }
@@ -176,6 +180,35 @@ export default async function handler(request, response) {
       const row = { 配送先キー: note.key, 会社名: note.name, 注意点: note.text, 更新者: note.text ? user.name : '', 更新日時: note.text ? `${now.date} ${now.time}` : '' };
       const results = await runOps(user.code, [upsert(NOTES, [row]), ...dayReads(date)]);
       return response.status(200).json(dayFrom(date, results));
+    }
+
+    if (action === 'move') {
+      // 同じ便の隣の店と入れ替える（dir: -1 で上へ、1 で下へ）。入れ替えた便の順番を、そのコース・便の標準として覚える
+      const date = body.date;
+      if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
+      const id = String(body.id ?? '');
+      if (!ID_RE.test(id)) return fail(response, 400, '配送先の指定が正しくありません。');
+      const dir = body.dir === -1 ? -1 : body.dir === 1 ? 1 : 0;
+      if (!dir) return fail(response, 400, '動かす向きの指定が正しくありません。');
+      const { stops } = await readDay(user.code, date);
+      const i = stops.findIndex((s) => s.id === id);
+      if (i < 0) return fail(response, 404, 'その配送先が見つかりません。画面を読み込み直してください。');
+      const j = i + dir;
+      const me = stops[i];
+      if (j < 0 || j >= stops.length || (stops[j].run ?? '') !== (me.run ?? '')) {
+        return fail(response, 400, me.run ? `${me.run}の中では、これ以上動かせません。` : 'これ以上動かせません。');
+      }
+      const other = stops[j];
+      [stops[i], stops[j]] = [other, me];
+      const course = me.course || courseForDate(date);
+      const runList = stops.filter((s) => (s.run ?? '') === (me.run ?? ''));
+      const now = jstNow();
+      const results = await runOps(user.code, [
+        upsert(STOPS, [{ 配送ID: me.id, 順番: String(other.order) }, { 配送ID: other.id, 順番: String(me.order) }], { where: { 日付: date }, onlyExisting: true }),
+        upsert(ORDERS, [{ 並びキー: orderKey(course, me.run), コース: course, 便: me.run ?? '', 順番: runList.map((s) => placeKey(s.name)).join('\n'), 更新者: user.name, 更新日時: `${now.date} ${now.time}` }]),
+        ...dayReads(date),
+      ]);
+      return response.status(200).json({ ...dayFrom(date, results), savedOrder: `${course}${me.run ? `の${me.run}` : ''}` });
     }
 
     if (action === 'lockMark') {

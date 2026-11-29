@@ -37,3 +37,27 @@ export function insertStop(old, stop, { after = '', course } = {}) {
   list.splice(pos, 0, { ...stop, course: useCourse, added: true, doneAt: '', doneBy: '', lockAt: '' });
   return renumber(list.map((s) => ({ ...s, course: s.course || useCourse })));
 }
+
+/** 並び順の標準のキー（コースと便ごと）。 */
+export const orderKey = (course, run) => `${course ?? ''}|${run ?? ''}`;
+
+/**
+ * 保存した並び順（標準）を当てる。便ごとに、標準に載っている店どうしだけを、
+ * それらが元いた位置（枠）の中で標準の順に並べ替える。標準に無い店は動かさない。
+ * orders: [{key, list: [配送先キー…]}]、keyOf: 店名 → 配送先キー
+ */
+export function applySavedOrder(list, orders, course, keyOf) {
+  const byKey = new Map((orders ?? []).filter((o) => o?.key).map((o) => [o.key, o.list ?? []]));
+  const out = [...(list ?? [])];
+  for (const run of new Set(out.map((s) => s.run ?? ''))) {
+    const saved = byKey.get(orderKey(course, run));
+    if (!saved?.length) continue;
+    const rank = new Map();
+    saved.forEach((k, i) => { if (!rank.has(k)) rank.set(k, i); });
+    const slots = [];
+    out.forEach((s, i) => { if ((s.run ?? '') === run && rank.has(keyOf(s.name))) slots.push(i); });
+    const items = slots.map((i) => out[i]).sort((a, b) => rank.get(keyOf(a.name)) - rank.get(keyOf(b.name)));
+    slots.forEach((pos, j) => { out[pos] = items[j]; });
+  }
+  return out;
+}

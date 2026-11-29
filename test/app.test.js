@@ -21,6 +21,7 @@ const { default: photo } = await import('../api/photo.js');
 const { default: eta } = await import('../api/eta.js');
 const etaDomain = await import('../src/domain/eta.js');
 const route = await import('../src/domain/route.js');
+const dayDomain = await import('../src/domain/day.js');
 const { issueSession, verifySession } = await import('../src/auth/session.js');
 const { SCRIPT_VERSION } = await import('../src/scriptVersion.js');
 
@@ -598,6 +599,43 @@ test('行き先の位置：Google マップのリンクで直すと、道案内�
   // 読めないものは断る
   assert.equal((await call(day, { token: yamada, body: { action: 'pin', date, name: '見本食堂', value: 'https://example.com/x' } })).status, 400);
   assert.equal((await call(day, { token: yamada, body: { action: 'pin', date, name: '見本食堂', value: '35.7,139.7' } })).status, 200, '緯度,経度 はそのまま');
+});
+
+test('並び順：入れ替えた順番を便ごとの標準として覚え、次に読み込むと同じ順に並ぶ', async () => {
+  // 標準に載った店どうしだけ、元の枠の中で並べ替える（ほかの店・ほかの便は動かさない）
+  const k = (n) => n;
+  const list = [{ run: '2便', name: 'A' }, { run: '2便', name: 'X' }, { run: '2便', name: 'B' }, { run: '2便', name: 'C' }, { run: '1便', name: 'B' }];
+  const out = dayDomain.applySavedOrder(list, [{ key: 'コース表|2便', list: ['C', 'B', 'A'] }], 'コース表', k);
+  assert.deepEqual(out.map((s) => `${s.run}${s.name}`), ['2便C', '2便X', '2便B', '2便A', '1便B']);
+  assert.deepEqual(dayDomain.applySavedOrder(list, [], 'コース表', k), list);
+
+  const { tab } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const saved = await call(day, { token: yamada, body: { action: 'save', date: '2026-11-24', course: 'コース表', items: LIST_A } });
+  assert.deepEqual(saved.data.stops.map((s) => `${s.run}${s.name}`), ['1便見本商店 一号店', '1便見本食堂', '2便見本ビル 1F', '2便見本ビル 2F']);
+  const [a, b, c, d] = saved.data.stops;
+
+  // 2便の中で入れ替える
+  const moved = await call(day, { token: yamada, body: { action: 'move', date: '2026-11-24', id: d.id, dir: -1 } });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.data.savedOrder, 'コース表の2便');
+  assert.deepEqual(moved.data.stops.map((s) => s.name), ['見本商店 一号店', '見本食堂', '見本ビル 2F', '見本ビル 1F']);
+  assert.deepEqual(moved.data.stops.map((s) => s.no), [1, 2, 3, 4]);
+  const row = tab('並び順').rows[1];
+  assert.equal(row[0], 'コース表|2便');
+  assert.equal(row[3], '見本ビル2f\n見本ビル1f');
+  // 便をまたいでは動かせない
+  assert.equal((await call(day, { token: yamada, body: { action: 'move', date: '2026-11-24', id: moved.data.stops[2].id, dir: -1 } })).status, 400);
+  assert.equal((await call(day, { token: yamada, body: { action: 'move', date: '2026-11-24', id: a.id, dir: -1 } })).status, 400);
+  assert.equal((await call(day, { token: yamada, body: { action: 'move', date: '2026-11-24', id: b.id, dir: 0 } })).status, 400);
+
+  // 別の日に同じコースの PDF を読み込むと、標準の順番になる
+  const next = await call(day, { token: yamada, body: { action: 'save', date: '2026-11-26', course: 'コース表', items: LIST_A } });
+  assert.deepEqual(next.data.stops.map((s) => s.name), ['見本商店 一号店', '見本食堂', '見本ビル 2F', '見本ビル 1F']);
+  // ほかのコースには当てない
+  const other = await call(day, { token: yamada, body: { action: 'save', date: '2026-11-27', course: '日曜コース', items: LIST_A } });
+  assert.deepEqual(other.data.stops.map((s) => s.name), ['見本商店 一号店', '見本食堂', '見本ビル 1F', '見本ビル 2F']);
+  assert.ok(c);
 });
 
 test('配送の API は入力を確かめる', async () => {
