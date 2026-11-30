@@ -773,6 +773,56 @@ test('コースの一覧はシートの「コース」タブ：足したコー�
   assert.deepEqual(after.data.courses, ['コース表', '水曜コース', '日曜コース', '新宿コース']);
 });
 
+test('左に見出しの無い店名の列があり、住所の列が広いリストでも、店名に左の列の文字が混ざらない', () => {
+  // 会社名の列が狭く住所の列が広い形（左の列は店名の控え。長い名前は2つのかけらに分かれて会社名の列の近くまでのびる）
+  const H2 = { name: 238, addr: 457, note: 683 };
+  const items = [cell(H2.name, 62, '会社名'), cell(H2.addr, 62, '住所'), cell(H2.note, 62, '備考')];
+  const rows = [
+    { y: 80, left: [['見本保育園', 60]], name: '見本保育園', addr: '〒173-0000 東京都板橋区見本1-1' },
+    { y: 90, left: [['見本はんばーぐのお店', 43], ['みほん', 143]], name: '見本はんばーぐのお店 みほん', addr: '〒150-0000 東京都渋谷区見本2-2', note: '10時まで' },
+    { y: 100, left: [['見本マルヰ', 70]], name: '見本マルヰ', addr: '〒150-0000 東京都渋谷区見本3-3' },
+  ];
+  for (const r of rows) {
+    for (const [text, x] of r.left) items.push(item(x, r.y, text, text === 'みほん' ? 21 : text.length * 6));
+    items.push(cell(H2.name, r.y, r.name), cell(H2.addr, r.y, r.addr));
+    if (r.note) items.push(cell(H2.note, r.y, r.note));
+  }
+  const parsed = route.parseListItems(items);
+  assert.deepEqual(parsed.stops.map((x) => x.name), ['見本保育園', '見本はんばーぐのお店 みほん', '見本マルヰ']);
+  assert.equal(parsed.stops[1].note, '10時まで');
+});
+
+test('取り込む前の確かめ：同じ PDF がほかのコースに入っている・選んだコースに別のリストがある、を知らせる。開くのは自分のコース', async () => {
+  loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const suzuki = await signIn('3333');
+  const date = '2026-11-24';
+  // 何も無ければ知らせない
+  const empty = await call(day, { token: yamada, body: { action: 'preview', items: LIST_A, date, course: 'コース表' } });
+  assert.deepEqual(empty.data.others, []);
+  assert.equal(empty.data.current, null);
+  assert.equal(empty.data.course, 'コース表');
+  await call(day, { token: yamada, body: { action: 'save', date, course: 'コース表', items: LIST_A } });
+  // 同じ PDF を別のコースに入れようとすると、もう入っているコースを知らせる
+  const dup = await call(day, { token: suzuki, body: { action: 'preview', items: LIST_A, date, course: '水曜コース' } });
+  assert.deepEqual(dup.data.others, [{ course: 'コース表', count: 4, same: 4 }]);
+  assert.equal(dup.data.current, null);
+  // 別の PDF を同じコースに入れようとすると、もう入っているリストを知らせる（完了した人も）
+  const s1 = await call(day, { token: yamada, method: 'GET', url: `/api/day?date=${date}` });
+  await call(day, { token: yamada, body: { action: 'done', date, id: s1.data.stops[0].id } });
+  const other = await call(day, { token: suzuki, body: { action: 'preview', items: LIST_B, date, course: 'コース表' } });
+  assert.deepEqual(other.data.others, []);
+  assert.deepEqual(other.data.current, { count: 4, same: 0, done: 1, doneBy: ['山田'] });
+  // 日付が無い preview は今まで通り
+  assert.equal((await call(day, { token: yamada, body: { action: 'preview', items: LIST_A } })).data.others, undefined);
+
+  // 鈴木さんが水曜コースで出発すると、コースを指定せずに開いても水曜コース
+  await call(day, { token: suzuki, body: { action: 'save', date, course: '水曜コース', items: LIST_B } });
+  await call(nittou, { token: suzuki, body: { kind: 'start', date, course: '水曜コース' } });
+  assert.equal((await call(day, { token: suzuki, method: 'GET', url: `/api/day?date=${date}` })).data.course, '水曜コース');
+  assert.equal((await call(day, { token: yamada, method: 'GET', url: `/api/day?date=${date}` })).data.course, 'コース表');
+});
+
 test('配送の API は入力を確かめる', async () => {
   loadAppsScript(USERS);
   const yamada = await signIn('1111');

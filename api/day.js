@@ -169,8 +169,11 @@ export default async function handler(request, response) {
     if (request.method === 'GET') {
       const date = request.query?.date || jstNow().date;
       if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
-      const { results } = await readDay(user.code, date);
-      return response.status(200).json(dayFrom(date, results, request.query?.course));
+      // コースの指定が無ければ、その日に自分が出発を押したコース（日当）を開く
+      const [pay, ...results] = await runOps(user.code, [read(PAYS, { 日当ID: `${date}|${user.name}` }), ...dayReads(date)]);
+      const mine = String(pay.rows[0]?.['コース'] ?? '');
+      const want = request.query?.course || (results[0].rows.some((r) => r['コース'] === mine) ? mine : '');
+      return response.status(200).json(dayFrom(date, results, want));
     }
     if (request.method !== 'POST') return fail(response, 405, 'GET か POST で呼び出してください。');
 
@@ -184,7 +187,33 @@ export default async function handler(request, response) {
       if (parsed.error) return fail(response, 400, parsed.error);
       const picked = pickStops(parsed.stops);
       if (action === 'preview') {
-        return response.status(200).json({ total: parsed.stops.length, checked: parsed.checked, stops: picked });
+        const result = { total: parsed.stops.length, checked: parsed.checked, stops: picked };
+        if (!isDate(body.date)) return response.status(200).json(result);
+        // 取り違えの確かめ：同じ PDF がその日のほかのコースにもう入っていないか、選んだコースに別のリストが入っていないか
+        const [stopsNow, , coursesNow] = await runOps(user.code, dayReads(body.date));
+        const book = courseBook(coursesNow.rows);
+        const course = book.has(body.course) ? body.course : book.forDate(body.date);
+        const keys = new Set(picked.map((x) => placeKey(x.name)));
+        const byCourse = new Map();
+        for (const st of stopsNow.rows.map(stopFromRow)) {
+          const c = courseOf(st, body.date, book);
+          if (!byCourse.has(c)) byCourse.set(c, []);
+          byCourse.get(c).push(st);
+        }
+        const overlap = (list) => list.filter((st) => keys.has(placeKey(st.name))).length;
+        const others = [...byCourse].filter(([c]) => c !== course)
+          .map(([c, list]) => ({ course: c, count: list.length, same: overlap(list) }))
+          .filter((o) => o.same && o.same >= Math.min(keys.size, o.count) / 2);
+        const cur = byCourse.get(course) ?? [];
+        const doneBy = [...new Set(cur.map((st) => st.doneBy).filter(Boolean))];
+        return response.status(200).json({
+          ...result,
+          course,
+          // 同じ店が半分以上入っている、ほかのコースのリスト
+          others,
+          // 選んだコースにすでに入っているリスト（same: 同じ店の数、doneBy: 完了にした人）
+          current: cur.length ? { count: cur.length, same: overlap(cur), done: cur.filter((st) => st.doneAt).length, doneBy } : null,
+        });
       }
       const date = body.date;
       if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
