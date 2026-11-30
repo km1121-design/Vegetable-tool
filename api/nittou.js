@@ -39,7 +39,8 @@ export default async function handler(request, response) {
       const course = isCourse(request.body?.course) ? request.body.course : courseForDate(date);
       const id = `${date}|${user.name}`;
       const [stopsRes, payRes] = await runOps(user.code, [read(STOPS, { 日付: date }), read(PAYS, { 日当ID: id })]);
-      const stops = stopsRes.rows.map(stopFromRow);
+      // 同じ日に別のコースが走ることがあるので、件数はそのコースの分だけ数える
+      const stops = stopsRes.rows.map(stopFromRow).filter((s) => (s.course || courseForDate(date)) === course);
       const old = payRes.rows[0];
       if (!old && kind !== 'start') return response.status(409).json({ code: 'no_start', error: '先に「出発」を押してください。' });
       // 件数はその日の配送タブから数える（自分が完了にした数）
@@ -48,7 +49,7 @@ export default async function handler(request, response) {
         日当ID: id,
         日付: date,
         名前: user.name,
-        コース: stops.find((s) => s.course)?.course || course,
+        コース: course,
         予定件数: String(stops.length),
         完了件数: String(stops.filter((s) => s.doneAt && s.doneBy === user.name).length),
         更新日時: `${now.date} ${now.time}`,
