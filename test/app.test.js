@@ -638,6 +638,46 @@ test('並び順：入れ替えた順番を便ごとの標準として覚え、�
   assert.ok(c);
 });
 
+test('全部完了で終了を自動で記録し、完了を戻すと消す（終了ボタンの代わり）', async () => {
+  const { tab } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const date = '2026-11-24';
+  const saved = await call(day, { token: yamada, body: { action: 'save', date, items: LIST_A } });
+  const [a, b, c, d] = saved.data.stops;
+  await call(nittou, { token: yamada, body: { kind: 'start', date } });
+  const part = await call(day, { token: yamada, body: { action: 'doneMany', date, ids: [a.id, b.id, c.id] } });
+  assert.equal(part.data.ended, undefined, 'まだ残りがある');
+  const last = await call(day, { token: yamada, body: { action: 'done', date, id: d.id } });
+  assert.match(last.data.ended, /^\d{2}:\d{2}$/);
+  const pays = () => tab('日当').rows;
+  const head = pays()[0];
+  const row = pays()[1];
+  assert.equal(row[head.indexOf('終了')], last.data.ended);
+  assert.ok(row[head.indexOf('出発')], '出発は残す');
+  assert.equal(row[head.indexOf('完了件数')], '4');
+  // 戻すと終了を消す（行は増えない）
+  const undo = await call(day, { token: yamada, body: { action: 'done', date, id: b.id, done: false } });
+  assert.equal(undo.data.endCleared, true);
+  assert.equal(pays()[1][head.indexOf('終了')], '');
+  assert.equal(pays()[1][head.indexOf('完了件数')], '3');
+  assert.equal(pays().length, 2);
+  // まとめて完了で全部終わっても記録する
+  const again = await call(day, { token: yamada, body: { action: 'doneMany', date, ids: [b.id] } });
+  assert.ok(again.data.ended);
+  // 残りがあるところで戻しても、何もしない
+  await call(day, { token: yamada, body: { action: 'doneMany', date, ids: [a.id, b.id], done: false } });
+  const more = await call(day, { token: yamada, body: { action: 'done', date, id: c.id, done: false } });
+  assert.equal(more.data.endCleared, undefined);
+
+  // 出発を押していなくても、全部完了で日当の行を作る
+  const suzuki = await signIn('3333');
+  const s2 = await call(day, { token: suzuki, body: { action: 'save', date: '2026-11-25', items: LIST_B } });
+  const all = await call(day, { token: suzuki, body: { action: 'doneMany', date: '2026-11-25', ids: s2.data.stops.map((x) => x.id) } });
+  assert.ok(all.data.ended);
+  const r2 = pays().find((r) => r[0] === '2026-11-25|鈴木');
+  assert.equal(r2[head.indexOf('終了')], all.data.ended);
+});
+
 test('配送の API は入力を確かめる', async () => {
   loadAppsScript(USERS);
   const yamada = await signIn('1111');

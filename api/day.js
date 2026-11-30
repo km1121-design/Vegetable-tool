@@ -6,6 +6,7 @@
  *   POST {action:'save', date, course, items}     … 読み取って、配る分（✔ があれば ✔ だけ）でその日を置き換える
  *   POST {action:'add', date, course, stop, after} … 急な追加を1件（after 番目の次。空なら最後）
  *   POST {action:'done', date, id, done}          … 完了にする・戻す（時刻はサーバーの日本時間）
+ *   （done・doneMany：その日が全部完了になったら日当の「終了」を自動で入れる（ended）。全部完了から戻したら消す（endCleared））
  *   POST {action:'doneMany', date, ids, done}     … まとめて完了にする・戻す（done:false で戻す。最大 50 件。見つからない ID は missing に数を返す）
  *   POST {action:'note', date, name, text}        … 配送先の注意点を書く・直す（空で消す）。次の日以降も同じ配送先に出る
  *   POST {action:'move', date, id, dir}          … 同じ便の隣と入れ替える（-1 上へ／1 下へ）。その便の順番を「並び順」タブに標準として覚え、次に読み込むときに当てる
@@ -20,7 +21,7 @@
 
 import { requireUser } from '../src/auth/users.js';
 import { runOps, read, upsert, replace } from '../src/storage/sheet.js';
-import { STOPS, NOTES, ORDERS, stopFromRow, stopToRow, noteFromRow, orderFromRow } from '../src/domain/tables.js';
+import { STOPS, NOTES, ORDERS, PAYS, stopFromRow, stopToRow, noteFromRow, orderFromRow } from '../src/domain/tables.js';
 import { mergeLoaded, insertStop, newStopId, applySavedOrder, orderKey } from '../src/domain/day.js';
 import {
   DEPARTURE, DEPARTURE_NAME, COURSES, courseForDate, isCourse, isDate, jstNow,
@@ -53,6 +54,31 @@ function withLinks(date, stops, notes) {
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{6,40}$/;
+
+/**
+ * 終了の自動記録（終了ボタンの代わり）。
+ * その日の配送先が全部完了になったら、最後に完了にした人の日当に「終了」の時刻を入れる（出発を押していなくても行を作る）。
+ * 全部完了の状態から完了を戻したら、その人の「終了」を消す。
+ */
+async function syncEnd(user, date, day, { done, ids }) {
+  const stops = day.stops;
+  if (!stops.length) return {};
+  const now = jstNow();
+  const id = `${date}|${user.name}`;
+  const mine = String(stops.filter((s) => s.doneAt && s.doneBy === user.name).length);
+  if (done && stops.every((s) => s.doneAt)) {
+    await runOps(user.code, [upsert(PAYS, [{
+      日当ID: id, 日付: date, 名前: user.name, コース: day.course, 予定件数: String(stops.length), 完了件数: mine,
+      終了: now.time, 更新日時: `${now.date} ${now.time}`,
+    }])]);
+    return { ended: now.time };
+  }
+  if (!done && stops.every((s) => s.doneAt || ids.has(s.id))) {
+    await runOps(user.code, [upsert(PAYS, [{ 日当ID: id, 完了件数: mine, 終了: '', 更新日時: `${now.date} ${now.time}` }], { onlyExisting: true })]);
+    return { endCleared: true };
+  }
+  return {};
+}
 
 /** 「緯度,経度」・Google マップのリンク・共有の短いリンク（行き先を3回までたどる）から位置を読む。 */
 async function resolvePin(value) {
@@ -154,7 +180,8 @@ export default async function handler(request, response) {
       const row = { 配送ID: id, 完了時刻: done ? time : '', 完了者: done ? user.name : '', 施錠確認: done && body.locked === true ? time : '' };
       const results = await runOps(user.code, [upsert(STOPS, [row], { where: { 日付: date }, onlyExisting: true }), ...dayReads(date)]);
       if (!results[0].updated) return fail(response, 404, 'その配送先が見つかりません。画面を読み込み直してください。');
-      return response.status(200).json(dayFrom(date, results));
+      const data = dayFrom(date, results);
+      return response.status(200).json({ ...data, ...(await syncEnd(user, date, data, { done, ids: new Set([id]) })) });
     }
 
     if (action === 'doneMany') {
@@ -168,7 +195,8 @@ export default async function handler(request, response) {
       const rows = ids.map((id) => ({ 配送ID: id, 完了時刻: done ? time : '', 完了者: done ? user.name : '', 施錠確認: done && lockedIds.has(id) ? time : '' }));
       const results = await runOps(user.code, [upsert(STOPS, rows, { where: { 日付: date }, onlyExisting: true }), ...dayReads(date)]);
       if (!results[0].updated) return fail(response, 404, '選んだ配送先が見つかりません。画面を読み込み直してください。');
-      return response.status(200).json({ ...dayFrom(date, results), missing: ids.length - results[0].updated });
+      const data = dayFrom(date, results);
+      return response.status(200).json({ ...data, missing: ids.length - results[0].updated, ...(await syncEnd(user, date, data, { done, ids: new Set(ids) })) });
     }
 
     if (action === 'note') {
