@@ -680,6 +680,55 @@ test('全部完了で終了を自動で記録し、完了を戻すと消す（�
   assert.equal(r2[head.indexOf('終了')], all.data.ended);
 });
 
+test('同じ日に別のコース：別の人が別のコースを読み込んでも、それぞれのリストが残り、完了・終了もコースごと', async () => {
+  const { tab } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const suzuki = await signIn('3333');
+  const date = '2026-11-24'; // 火曜（曜日のコースはコース表）
+  const a = await call(day, { token: yamada, body: { action: 'save', date, course: 'コース表', items: LIST_A } });
+  const b = await call(day, { token: suzuki, body: { action: 'save', date, course: '水曜コース', items: LIST_B } });
+  assert.equal(b.data.course, '水曜コース');
+  assert.deepEqual(b.data.stops.map((s) => s.name), ['見本パン', '見本園 保育園', '見本園 レストラン', '見本バーガー']);
+  assert.deepEqual(b.data.listed, ['コース表', '水曜コース']);
+  assert.equal(tab('配送').rows.length, 1 + 4 + 4, '先に読み込んだコースは消えない');
+
+  // コースを指定して開く。指定が無ければ曜日のコース
+  const getA = await call(day, { token: suzuki, method: 'GET', url: `/api/day?date=${date}` });
+  assert.equal(getA.data.course, 'コース表');
+  assert.deepEqual(getA.data.stops.map((s) => s.id), a.data.stops.map((s) => s.id));
+  const getB = await call(day, { token: yamada, method: 'GET', url: `/api/day?date=${date}&course=${encodeURIComponent('水曜コース')}` });
+  assert.equal(getB.data.stops.length, 4);
+  // その日にほかのコースにだけリストがあれば、そのコースを開く
+  await call(day, { token: suzuki, body: { action: 'save', date: '2026-11-27', course: '日曜コース', items: LIST_B } });
+  assert.equal((await call(day, { token: yamada, method: 'GET', url: '/api/day?date=2026-11-27' })).data.course, '日曜コース');
+
+  // 完了は、その配送先のコースの画面で返る。番号もコースごと
+  const d1 = await call(day, { token: suzuki, body: { action: 'done', date, id: b.data.stops[0].id } });
+  assert.equal(d1.data.course, '水曜コース');
+  assert.deepEqual(d1.data.stops.map((s) => s.no), [1, 2, 3, 4]);
+  // 急な追加・読み込み直しも、そのコースだけ
+  const add = await call(day, { token: suzuki, body: { action: 'add', date, course: '水曜コース', stop: { id: 'addwed01', name: '見本追加', address: '東京都見本' } } });
+  assert.equal(add.data.stops.length, 5);
+  const again = await call(day, { token: yamada, body: { action: 'save', date, course: 'コース表', items: LIST_A } });
+  assert.equal(again.data.stops.length, 4);
+  assert.equal((await call(day, { token: suzuki, method: 'GET', url: `/api/day?date=${date}&course=${encodeURIComponent('水曜コース')}` })).data.stops.length, 5, 'ほかのコースの追加・完了は残る');
+
+  // 全部完了で終了は、そのコースを全部終えた人に入る（もう一方のコースが残っていても）
+  const rest = add.data.stops.filter((s) => !s.doneAt).map((s) => s.id);
+  const end = await call(day, { token: suzuki, body: { action: 'doneMany', date, ids: rest } });
+  assert.ok(end.data.ended);
+  const pays = tab('日当').rows;
+  const head = pays[0];
+  const row = pays.find((r) => r[0] === `${date}|鈴木`);
+  assert.equal(row[head.indexOf('コース')], '水曜コース');
+  assert.equal(row[head.indexOf('予定件数')], '5');
+  assert.equal(row[head.indexOf('完了件数')], '5');
+  // 日当の出発の件数も、そのコースの分
+  const start = await call(nittou, { token: yamada, body: { kind: 'start', date, course: 'コース表' } });
+  assert.equal(start.data.pay.planned, 4);
+  assert.equal(start.data.pay.course, 'コース表');
+});
+
 test('配送の API は入力を確かめる', async () => {
   loadAppsScript(USERS);
   const yamada = await signIn('1111');

@@ -7,6 +7,7 @@
  *   POST {action:'add', date, course, stop, after} … 急な追加を1件（after 番目の次。空なら最後）
  *   POST {action:'done', date, id, done}          … 完了にする・戻す（時刻はサーバーの日本時間）
  *   （done・doneMany：その日が全部完了になったら日当の「終了」を自動で入れる（ended）。全部完了から戻したら消す（endCleared））
+ *   （配送リストは「日付＋コース」ごと。GET は ?course=、POST は body.course で開くコースを選ぶ。返り値の listed はその日にリストのあるコース）
  *   POST {action:'doneMany', date, ids, done}     … まとめて完了にする・戻す（done:false で戻す。最大 50 件。見つからない ID は missing に数を返す）
  *   POST {action:'note', date, name, text}        … 配送先の注意点を書く・直す（空で消す）。次の日以降も同じ配送先に出る
  *   POST {action:'move', date, id, dir}          … 同じ便の隣と入れ替える（-1 上へ／1 下へ）。その便の順番を「並び順」タブに標準として覚え、次に読み込むときに当てる
@@ -105,16 +106,54 @@ async function resolvePin(value) {
 /** その日の配送先と注意点を読む op（書き込みの後ろに付けて、1回の呼び出しで最新を返す）。 */
 const dayReads = (date) => [read(STOPS, { 日付: date }), read(NOTES)];
 
-/** runOps の結果の最後の2つ（配送・注意点）から、画面に返す形を作る。 */
-function dayFrom(date, results) {
-  const [stops, notes] = results.slice(-2);
-  const list = stops.rows.map(stopFromRow).sort((a, b) => a.order - b.order);
-  return withLinks(date, list, notes.rows.map(noteFromRow).filter((n) => n.text || n.photos.length || n.lock || n.pin));
+/**
+ * 同じ日に別のコースを並行して走れるよう、配送リストは「日付＋コース」ごと。
+ * courseOf：行のコース（古い行で空なら曜日のコース）。
+ */
+const courseOf = (s, date) => s.course || courseForDate(date);
+
+/** その日に配送リストがあるコース（コース表の順）。 */
+function listedCourses(all, date) {
+  const have = new Set(all.map((s) => courseOf(s, date)));
+  return COURSES.map((c) => c.name).filter((c) => have.has(c));
 }
 
-async function readDay(code, date) {
+/** 開くコース：指定があればそれ。無ければ曜日のコース（その日にリストが無く、ほかのコースにだけあるならそのコース）。 */
+function pickCourse(all, want, date) {
+  if (isCourse(want)) return want;
+  const listed = listedCourses(all, date);
+  const def = courseForDate(date);
+  return !listed.length || listed.includes(def) ? def : listed[0];
+}
+
+const sortStops = (list) => list.sort((a, b) => a.order - b.order);
+
+/** runOps の結果の最後の2つ（配送・注意点）から、画面に返す形（そのコースの分）を作る。 */
+function dayFrom(date, results, want) {
+  const [stops, notes] = results.slice(-2);
+  const all = stops.rows.map(stopFromRow);
+  const course = pickCourse(all, want, date);
+  const list = sortStops(all.filter((s) => courseOf(s, date) === course));
+  return {
+    ...withLinks(date, list, notes.rows.map(noteFromRow).filter((n) => n.text || n.photos.length || n.lock || n.pin)),
+    course,
+    // その日に配送リストのあるコース（画面のコースの選び方に出す）
+    listed: listedCourses(all, date),
+  };
+}
+
+/** 書き込んだ配送先（ID）のコース。見つからなければ want。 */
+function courseOfIds(results, ids, want, date) {
+  const all = results.at(-2).rows.map(stopFromRow);
+  const hit = all.find((s) => ids.has(s.id));
+  return hit ? courseOf(hit, date) : want;
+}
+
+async function readDay(code, date, want) {
   const results = await runOps(code, dayReads(date));
-  return { results, stops: results[0].rows.map(stopFromRow).sort((a, b) => a.order - b.order) };
+  const all = results[0].rows.map(stopFromRow);
+  const course = pickCourse(all, want, date);
+  return { results, all, course, stops: sortStops(all.filter((s) => courseOf(s, date) === course)) };
 }
 
 export default async function handler(request, response) {
@@ -127,7 +166,7 @@ export default async function handler(request, response) {
       const date = request.query?.date || jstNow().date;
       if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
       const { results } = await readDay(user.code, date);
-      return response.status(200).json(dayFrom(date, results));
+      return response.status(200).json(dayFrom(date, results, request.query?.course));
     }
     if (request.method !== 'POST') return fail(response, 405, 'GET か POST で呼び出してください。');
 
@@ -147,12 +186,13 @@ export default async function handler(request, response) {
       if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
       const course = isCourse(body.course) ? body.course : courseForDate(date);
       const [stopsNow, , ordersNow] = await runOps(user.code, [...dayReads(date), read(ORDERS)]);
-      const old = stopsNow.rows.map(stopFromRow).sort((a, b) => a.order - b.order);
+      // 入れ替えるのは、その日のこのコースの分だけ（ほかのコースのリストはそのまま）
+      const old = sortStops(stopsNow.rows.map(stopFromRow).filter((s) => courseOf(s, date) === course));
       // 便ごとの並び順の標準（入れ替えた順番）があれば当てる
       const ordered = applySavedOrder(picked, ordersNow.rows.map(orderFromRow), course, placeKey);
       const next = mergeLoaded(old, ordered, { course });
-      const results = await runOps(user.code, [replace(STOPS, { 日付: date }, next.map((s) => stopToRow(s, date))), ...dayReads(date)]);
-      return response.status(200).json(dayFrom(date, results));
+      const results = await runOps(user.code, [replace(STOPS, { 日付: date, コース: course }, next.map((s) => stopToRow(s, date))), ...dayReads(date)]);
+      return response.status(200).json(dayFrom(date, results, course));
     }
 
     if (action === 'add') {
@@ -163,12 +203,13 @@ export default async function handler(request, response) {
       const after = body.after === '' || body.after === null || body.after === undefined ? '' : Number(body.after);
       if (after !== '' && (!Number.isInteger(after) || after < 0)) return fail(response, 400, '入れる位置は数字で入れてください。');
       const id = ID_RE.test(String(body.stop?.id ?? '')) ? String(body.stop.id) : newStopId();
-      const course = isCourse(body.course) ? body.course : courseForDate(date);
-      const read1 = await readDay(user.code, date);
+      const read1 = await readDay(user.code, date, body.course);
+      const { course } = read1;
       const next = insertStop(read1.stops, { ...stop, id }, { after, course });
-      if (!next) return response.status(200).json(dayFrom(date, read1.results));
-      const results = await runOps(user.code, [replace(STOPS, { 日付: date }, next.map((s) => stopToRow(s, date))), ...dayReads(date)]);
-      return response.status(200).json(dayFrom(date, results));
+      if (!next) return response.status(200).json(dayFrom(date, read1.results, course));
+      const rows = next.map((s) => stopToRow({ ...s, course }, date));
+      const results = await runOps(user.code, [replace(STOPS, { 日付: date, コース: course }, rows), ...dayReads(date)]);
+      return response.status(200).json(dayFrom(date, results, course));
     }
 
     if (action === 'done') {
@@ -182,7 +223,7 @@ export default async function handler(request, response) {
       const row = { 配送ID: id, 完了時刻: done ? time : '', 完了者: done ? user.name : '', 施錠確認: done && body.locked === true ? time : '' };
       const results = await runOps(user.code, [upsert(STOPS, [row], { where: { 日付: date }, onlyExisting: true }), ...dayReads(date)]);
       if (!results[0].updated) return fail(response, 404, 'その配送先が見つかりません。画面を読み込み直してください。');
-      const data = dayFrom(date, results);
+      const data = dayFrom(date, results, courseOfIds(results, new Set([id]), body.course, date));
       return response.status(200).json({ ...data, ...(await syncEnd(user, date, data, { done, ids: new Set([id]) })) });
     }
 
@@ -197,7 +238,7 @@ export default async function handler(request, response) {
       const rows = ids.map((id) => ({ 配送ID: id, 完了時刻: done ? time : '', 完了者: done ? user.name : '', 施錠確認: done && lockedIds.has(id) ? time : '' }));
       const results = await runOps(user.code, [upsert(STOPS, rows, { where: { 日付: date }, onlyExisting: true }), ...dayReads(date)]);
       if (!results[0].updated) return fail(response, 404, '選んだ配送先が見つかりません。画面を読み込み直してください。');
-      const data = dayFrom(date, results);
+      const data = dayFrom(date, results, courseOfIds(results, new Set(ids), body.course, date));
       return response.status(200).json({ ...data, missing: ids.length - results[0].updated, ...(await syncEnd(user, date, data, { done, ids: new Set(ids) })) });
     }
 
@@ -209,7 +250,7 @@ export default async function handler(request, response) {
       const now = jstNow();
       const row = { 配送先キー: note.key, 会社名: note.name, 注意点: note.text, 更新者: note.text ? user.name : '', 更新日時: note.text ? `${now.date} ${now.time}` : '' };
       const results = await runOps(user.code, [upsert(NOTES, [row]), ...dayReads(date)]);
-      return response.status(200).json(dayFrom(date, results));
+      return response.status(200).json(dayFrom(date, results, body.course));
     }
 
     if (action === 'move') {
@@ -220,9 +261,11 @@ export default async function handler(request, response) {
       if (!ID_RE.test(id)) return fail(response, 400, '配送先の指定が正しくありません。');
       const dir = body.dir === -1 ? -1 : body.dir === 1 ? 1 : 0;
       if (!dir) return fail(response, 400, '動かす向きの指定が正しくありません。');
-      const { stops } = await readDay(user.code, date);
+      const { all } = await readDay(user.code, date);
+      const target = all.find((s) => s.id === id);
+      if (!target) return fail(response, 404, 'その配送先が見つかりません。画面を読み込み直してください。');
+      const stops = sortStops(all.filter((s) => courseOf(s, date) === courseOf(target, date)));
       const i = stops.findIndex((s) => s.id === id);
-      if (i < 0) return fail(response, 404, 'その配送先が見つかりません。画面を読み込み直してください。');
       const j = i + dir;
       const me = stops[i];
       if (j < 0 || j >= stops.length || (stops[j].run ?? '') !== (me.run ?? '')) {
@@ -230,7 +273,7 @@ export default async function handler(request, response) {
       }
       const other = stops[j];
       [stops[i], stops[j]] = [other, me];
-      const course = me.course || courseForDate(date);
+      const course = courseOf(me, date);
       const runList = stops.filter((s) => (s.run ?? '') === (me.run ?? ''));
       const now = jstNow();
       const results = await runOps(user.code, [
@@ -238,7 +281,7 @@ export default async function handler(request, response) {
         upsert(ORDERS, [{ 並びキー: orderKey(course, me.run), コース: course, 便: me.run ?? '', 順番: runList.map((s) => placeKey(s.name)).join('\n'), 更新者: user.name, 更新日時: `${now.date} ${now.time}` }]),
         ...dayReads(date),
       ]);
-      return response.status(200).json({ ...dayFrom(date, results), savedOrder: `${course}${me.run ? `の${me.run}` : ''}` });
+      return response.status(200).json({ ...dayFrom(date, results, course), savedOrder: `${course}${me.run ? `の${me.run}` : ''}` });
     }
 
     if (action === 'lockMark') {
@@ -253,7 +296,7 @@ export default async function handler(request, response) {
       const [found] = await runOps(user.code, [read(NOTES, { 配送先キー: key })]);
       const row = { 配送先キー: key, 鍵: value, ...(found.rows[0] ? {} : { 会社名: name }) };
       const results = await runOps(user.code, [upsert(NOTES, [row]), ...dayReads(date)]);
-      return response.status(200).json(dayFrom(date, results));
+      return response.status(200).json(dayFrom(date, results, body.course));
     }
 
     if (action === 'pin') {
@@ -269,7 +312,7 @@ export default async function handler(request, response) {
       const [found] = await runOps(user.code, [read(NOTES, { 配送先キー: key })]);
       const row = { 配送先キー: key, 位置: pin, ...(found.rows[0] ? {} : { 会社名: name }) };
       const results = await runOps(user.code, [upsert(NOTES, [row]), ...dayReads(date)]);
-      return response.status(200).json(dayFrom(date, results));
+      return response.status(200).json(dayFrom(date, results, body.course));
     }
 
     if (action === 'photoAdd' || action === 'photoDelete') {
@@ -290,13 +333,13 @@ export default async function handler(request, response) {
         const [put] = await runOps(user.code, [{ op: 'filePut', mime: photo.mime, data: photo.data, name: `${now.date} ${name}` }]);
         const row = { 配送先キー: key, 会社名: current?.name || name, 写真: [...photos, put.id].join(','), ...(current?.text ? {} : stamp) };
         const results = await runOps(user.code, [upsert(NOTES, [row]), ...dayReads(date)]);
-        return response.status(200).json(dayFrom(date, results));
+        return response.status(200).json(dayFrom(date, results, body.course));
       }
       const id = String(body.id ?? '');
       if (!photos.includes(id)) return fail(response, 404, 'その写真が見つかりません。画面を読み込み直してください。');
       const row = { 配送先キー: key, 写真: photos.filter((p) => p !== id).join(',') };
       const results = await runOps(user.code, [{ op: 'fileDelete', id }, upsert(NOTES, [row]), ...dayReads(date)]);
-      return response.status(200).json(dayFrom(date, results));
+      return response.status(200).json(dayFrom(date, results, body.course));
     }
 
     return fail(response, 400, '操作の指定が正しくありません。');

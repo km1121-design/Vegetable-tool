@@ -191,6 +191,8 @@
   const say = (id, text, bad = false) => { $(id).className = bad ? 'msg bad' : 'msg'; $(id).textContent = text; };
 
   async function api(path, { method = 'GET', body } = {}) {
+    // 配送リストは「日付＋コース」ごと。開いているコースの操作として送る
+    if (path === 'day' && body && !body.course && day?.course) body = { ...body, course: day.course };
     const token = storage.get(TOKEN_KEY);
     const res = await fetch(`/api/${path}`, {
       method,
@@ -223,10 +225,13 @@
 
   /* ---------- その日の配送先 ---------- */
 
+  /** 選んだコース（空なら、その日のリストのあるコース・曜日のコースをサーバーが選ぶ）。 */
+  let wantCourse = '';
   async function loadDay() {
     say('dayMsg', '読み込んでいます…');
     try {
-      showDay(await api(`day?date=${encodeURIComponent($('date').value)}`));
+      const q = new URLSearchParams({ date: $('date').value, ...(wantCourse ? { course: wantCourse } : {}) });
+      showDay(await api(`day?${q}`));
       say('dayMsg', '');
     } catch (error) {
       say('dayMsg', error.message, true);
@@ -235,9 +240,12 @@
 
   function showDay(data) {
     day = data;
+    // コースの選び方：その日に読み込んだリストがあるコースには「（読み込み済み）」を付ける（同じ日に別のコースも走れる）
     const course = $('course');
-    if (!course.options.length) course.append(...data.courses.map((c) => el('option', { value: c, textContent: c })));
+    const listed = new Set(data.listed ?? []);
+    course.replaceChildren(...data.courses.map((c) => el('option', { value: c, textContent: listed.has(c) ? `${c}（読み込み済み）` : c })));
     course.value = data.course;
+    wantCourse = data.course;
     $('departure').textContent = `出発地点：${data.departure}`;
     const done = data.stops.filter((s) => s.doneAt).length;
     $('progress').textContent = data.stops.length ? `完了 ${done} / ${data.stops.length} 件` : '';
@@ -712,7 +720,7 @@
     if (!b) { card.hidden = true; card.replaceChildren(); Object.assign(back, { key: '', eta: '', note: '', manual: false }); return; }
     const place = data.departureName || '出発地点';
     // 枠が出たら1回だけ自動で予測する
-    const key = `${data.date}|${b.run}`;
+    const key = `${data.date}|${data.course}|${b.run}`;
     if (back.key !== key) {
       Object.assign(back, { key, eta: etaAfter(30), note: '', manual: false });
       setTimeout(() => predictBack(b), 0);
@@ -945,7 +953,11 @@
   };
   $('month').onchange = loadPay;
   $('date').onchange = () => {
-    picked.clear(); showUndo([]); $('course').replaceChildren(); say('payMsg', ''); loadDay(); };
+    picked.clear(); showUndo([]); wantCourse = ''; $('course').replaceChildren(); say('payMsg', ''); loadDay(); };
+  // コースを替えると、その日のそのコースのリストを開く（ほかの人が別のコースを走っていても混ざらない）
+  $('course').onchange = () => {
+    picked.clear(); lockChecked.clear(); openDone.clear(); showUndo([]); say('payMsg', '');
+    wantCourse = $('course').value; loadDay(); };
   $('logout').onclick = () => {
     // 端末に残したログイン（Cookie）も消す
     fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'logout' }) }).catch(() => {});
