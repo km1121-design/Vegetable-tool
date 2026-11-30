@@ -128,12 +128,16 @@ export function parseListItems(rawItems) {
     const nameX = center(head('会社名'));
     const addrX = center(head('住所'));
     const noteX = head('備考') ? center(head('備考')) : addrX + (addrX - nameX);
-    const nameLeft = nameX - (addrX - nameX) / 2;
     const nameAddr = (nameX + addrX) / 2;
     const addrNote = (addrX + noteX) / 2;
     const noteRight = noteX + (noteX - addrX);
 
     const body = onPage.filter((i) => i.y > headerLine.y + 2);
+    // 会社名の列の左端。住所の列が広いと、左にある見出しの無い列（店名の控えなど）の文字まで入ってしまうので、
+    // 左の列に文字が3つ以上あるときは、その右端より右だけを会社名にする
+    const leftItems = body.filter((i) => center(i) < nameX - (addrX - nameX) * 0.3);
+    const leftEdge = leftItems.length >= 3 ? Math.max(...leftItems.map((i) => i.x + i.w)) : -Infinity;
+    const nameLeft = Math.max(nameX - (addrX - nameX) / 2, Math.min(leftEdge + 0.5, nameX - 10));
 
     // 「1便→…」「2便→…」の行は区切り。配送先には入れない
     const sectionYs = [];

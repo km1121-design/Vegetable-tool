@@ -227,11 +227,19 @@
 
   /** 選んだコース（空なら、その日のリストのあるコース・曜日のコースをサーバーが選ぶ）。 */
   let wantCourse = '';
+  /** アカウントごとに、最後に選んだコースを端末に覚える（同じ日に別のコースが走っても、開くのは自分のコース）。 */
+  const courseKey = () => `enishi-course:${JSON.parse(storage.get(USER_KEY) || '{}').name || ''}`;
   async function loadDay() {
     say('dayMsg', '読み込んでいます…');
     try {
       const q = new URLSearchParams({ date: $('date').value, ...(wantCourse ? { course: wantCourse } : {}) });
-      showDay(await api(`day?${q}`));
+      let data = await api(`day?${q}`);
+      // コースを選んでいないときは、この端末で最後に選んだコースにその日のリストがあれば、そちらを開く
+      const mine = storage.get(courseKey());
+      if (!wantCourse && mine && mine !== data.course && (data.listed ?? []).includes(mine)) {
+        data = await api(`day?${new URLSearchParams({ date: $('date').value, course: mine })}`);
+      }
+      showDay(data);
       say('dayMsg', '');
     } catch (error) {
       say('dayMsg', error.message, true);
@@ -827,26 +835,51 @@
     if (!file) return;
     say('pdfMsg', '読み取っています…');
     try {
-      const items = await readPdf(file);
-      const data = await api('day', { method: 'POST', body: { action: 'preview', items } });
-      pdfItems = items;
-      const how = data.checked ? `✔ がある ${data.checked} 件を配ります` : '✔ が無いので全部を配ります';
-      say('pdfMsg', `${data.total} 件を読み取りました。${how}。内容を確かめて、下のボタンを押してください。`);
-      $('previewList').replaceChildren(...data.stops.map((s) => el('li', {}, el('span', { textContent: `${s.order}. ${s.run ? `[${s.run}] ` : ''}${s.name}` }), el('span', { className: 'muted', textContent: s.address }))));
-      $('saveList').textContent = `この内容で ${$('date').value}（${$('course').value}）の配送先にする`;
-      $('preview').hidden = false;
+      await showPreview(await readPdf(file));
     } catch (error) {
       say('pdfMsg', error.message, true);
     }
   };
 
+  /** 読み取った PDF の中身と、取り違えの確かめを出す（コースを選び替えたときも出し直す）。 */
+  async function showPreview(items) {
+    {
+      const data = await api('day', { method: 'POST', body: { action: 'preview', items, date: $('date').value, course: $('course').value } });
+      pdfItems = items;
+      lastPreview = data;
+      const how = data.checked ? `✔ がある ${data.checked} 件を配ります` : '✔ が無いので全部を配ります';
+      const warn = previewWarnings(data);
+      say('pdfMsg', `${data.total} 件を読み取りました。${how}。${warn.length ? warn.join(' ') : '内容を確かめて、下のボタンを押してください。'}`, warn.length > 0);
+      $('previewList').replaceChildren(...data.stops.map((s) => el('li', {}, el('span', { textContent: `${s.order}. ${s.run ? `[${s.run}] ` : ''}${s.name}` }), el('span', { className: 'muted', textContent: s.address }))));
+      $('saveList').textContent = `この内容で ${$('date').value}（${$('course').value}）の配送先にする`;
+      $('preview').hidden = false;
+    }
+  }
+
+  /** 読み込む前の取り違えの確かめ（アカウント・コース・ファイル）。 */
+  let lastPreview = null;
+  function previewWarnings(data) {
+    const out = [];
+    for (const o of data.others ?? []) out.push(`この PDF は、この日の「${o.course}」にもう読み込まれています（同じ店が ${o.same} 件）。コースを確かめてください。`);
+    const cur = data.current;
+    if (cur && cur.same < Math.min(cur.count, data.stops.length) / 2) {
+      out.push(`「${data.course}」には、この日もう別の配送リスト（${cur.count} 件${cur.done ? `・完了 ${cur.done} 件${cur.doneBy.length ? `（${cur.doneBy.join('、')}）` : ''}` : ''}）が入っています。読み込むと置き換わります。`);
+    }
+    return out;
+  }
   $('saveList').onclick = async () => {
     if (!pdfItems) return;
-    if (day && day.stops.length && !confirm('この日の配送先を、読み込んだ内容に置き換えます。完了にした分はそのまま残ります。よろしいですか？')) return;
+    const course = $('course').value;
+    const warn = lastPreview ? previewWarnings(lastPreview) : [];
+    const plain = `${$('date').value}（${course}）の配送先を、読み込んだ内容に置き換えます。完了にした分はそのまま残ります。よろしいですか？`;
+    if (warn.length && !confirm(`${warn.join('\n')}\n\nこのまま ${course} に読み込みますか？`)) return;
+    if (!warn.length && day && day.stops.length && !confirm(plain)) return;
     $('saveList').disabled = true;
     say('pdfMsg', '保存しています…');
     try {
-      showDay(await api('day', { method: 'POST', body: { action: 'save', date: $('date').value, course: $('course').value, items: pdfItems } }));
+      showDay(await api('day', { method: 'POST', body: { action: 'save', date: $('date').value, course, items: pdfItems } }));
+      storage.set(courseKey(), course);
+      lastPreview = null;
       say('pdfMsg', '保存しました。');
       $('preview').hidden = true;
       $('pdf').value = '';
@@ -957,7 +990,8 @@
   // コースを替えると、その日のそのコースのリストを開く（ほかの人が別のコースを走っていても混ざらない）
   $('course').onchange = () => {
     picked.clear(); lockChecked.clear(); openDone.clear(); showUndo([]); say('payMsg', '');
-    wantCourse = $('course').value; loadDay(); };
+    wantCourse = $('course').value; storage.set(courseKey(), wantCourse); loadDay();
+    if (pdfItems) showPreview(pdfItems).catch((error) => say('pdfMsg', error.message, true)); };
   $('logout').onclick = () => {
     // 端末に残したログイン（Cookie）も消す
     fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'logout' }) }).catch(() => {});
