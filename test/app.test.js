@@ -311,17 +311,19 @@ test('写真：注意点に足すとドライブのフォルダに入り、次�
   assert.deepEqual(next.data.stops[0].photos, first.photos);
   assert.equal(next.data.stops[0].caution, '裏口');
 
-  // 3枚まで
-  await call(day, { token: yamada, body: { action: 'photoAdd', date: '2026-11-24', name: '見本商店 一号店', image: JPEG } });
-  await call(day, { token: yamada, body: { action: 'photoAdd', date: '2026-11-24', name: '見本商店 一号店', image: JPEG } });
-  const fourth = await call(day, { token: yamada, body: { action: 'photoAdd', date: '2026-11-24', name: '見本商店 一号店', image: JPEG } });
-  assert.equal(fourth.status, 400);
-  assert.match(fourth.data.error, /3枚まで/);
+  // 5枚まで（画面にも枚数を返す）
+  assert.equal(next.data.maxPhotos, 5);
+  for (let i = 0; i < 4; i += 1) {
+    assert.equal((await call(day, { token: yamada, body: { action: 'photoAdd', date: '2026-11-24', name: '見本商店 一号店', image: JPEG } })).status, 200);
+  }
+  const sixth = await call(day, { token: yamada, body: { action: 'photoAdd', date: '2026-11-24', name: '見本商店 一号店', image: JPEG } });
+  assert.equal(sixth.status, 400);
+  assert.match(sixth.data.error, /5枚まで/);
 
   // 消すと、ドライブではごみ箱へ・注意点からも外れる
   const del = await call(day, { token: suzuki, body: { action: 'photoDelete', date: '2026-11-24', name: '見本商店 一号店', id: first.photos[0] } });
   assert.equal(del.status, 200);
-  assert.equal(del.data.stops[0].photos.length, 2);
+  assert.equal(del.data.stops[0].photos.length, 4);
   assert.equal(drive.files.get(first.photos[0]).trashed, true);
   assert.equal((await call(photo, { token: yamada, method: 'GET', url: `/api/photo?id=${first.photos[0]}` })).status, 404, '外した写真はもう見られない');
   assert.equal((await call(day, { token: suzuki, body: { action: 'photoDelete', date: '2026-11-24', name: '見本商店 一号店', id: first.photos[0] } })).status, 404);

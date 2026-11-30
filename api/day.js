@@ -12,7 +12,7 @@
  *   POST {action:'move', date, id, dir}          … 同じ便の隣と入れ替える（-1 上へ／1 下へ）。その便の順番を「並び順」タブに標準として覚え、次に読み込むときに当てる
  *   POST {action:'pin', date, name, value}       … 道案内の行き先を直す（Google マップのリンク・「緯度,経度」。'' で住所に戻す）
  *   POST {action:'lockMark', date, name, value}   … 鍵の印を手で決める（'あり' / 'なし' / '' で自動）。done・doneMany は locked / lockedIds で施錠確認の時刻も残す
- *   POST {action:'photoAdd', date, name, image}   … 注意点に写真を足す（data:image/jpeg;base64,…。1つの配送先に3枚まで）
+ *   POST {action:'photoAdd', date, name, image}   … 注意点に写真を足す（data:image/jpeg;base64,…。1つの配送先に MAX_PHOTOS（5）枚まで）
  *   POST {action:'photoDelete', date, name, id}   … 注意点の写真を消す（ドライブのごみ箱へ）
  *
  * 読み取りは src/domain/route.js、その日の組み立ては src/domain/day.js の決まった計算で行う（AI は使わない）。
@@ -42,6 +42,8 @@ function withLinks(date, stops, notes) {
     course: list[0]?.course || courseForDate(date),
     courses: COURSES.map((c) => c.name),
     departure: DEPARTURE,
+    // 1つの配送先に付けられる写真の枚数（画面の「あと○枚」に使う）
+    maxPhotos: MAX_PHOTOS,
     departureName: DEPARTURE_NAME,
     // 1便が終わって出発地点へ戻るときの道案内（今いる場所から）
     homeUrl: directionsLink(DEPARTURE),
