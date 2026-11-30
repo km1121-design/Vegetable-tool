@@ -823,6 +823,38 @@ test('取り込む前の確かめ：同じ PDF がほかのコースに入って
   assert.equal((await call(day, { token: yamada, method: 'GET', url: `/api/day?date=${date}` })).data.course, 'コース表');
 });
 
+test('配送先を消す：1件でもまとめてでも消せて、番号を振り直す。完了済み・ほかのコースは消さない', async () => {
+  const { tab } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const date = '2026-11-24';
+  const saved = await call(day, { token: yamada, body: { action: 'save', date, course: 'コース表', items: LIST_A } });
+  await call(day, { token: yamada, body: { action: 'save', date, course: '水曜コース', items: LIST_B } });
+  const [a, b, c, d] = saved.data.stops;
+  await call(day, { token: yamada, body: { action: 'done', date, id: a.id } });
+
+  const one = await call(day, { token: yamada, body: { action: 'remove', date, ids: [c.id] } });
+  assert.equal(one.status, 200);
+  assert.equal(one.data.removed, 1);
+  assert.equal(one.data.course, 'コース表');
+  assert.deepEqual(one.data.stops.map((s) => `${s.no}${s.name}`), ['1見本商店 一号店', '2見本食堂', '3見本ビル 2F']);
+  assert.equal(one.data.stops[0].doneAt !== '', true, '完了はそのまま');
+  // 完了済みは消さない（混ざっていれば、ほかだけ消して数を返す）
+  assert.equal((await call(day, { token: yamada, body: { action: 'remove', date, ids: [a.id] } })).status, 400);
+  const many = await call(day, { token: yamada, body: { action: 'remove', date, ids: [a.id, b.id] } });
+  assert.equal(many.data.removed, 1);
+  assert.equal(many.data.skippedDone, 1);
+  // 残りが全部完了になれば終了も記録する
+  const last = await call(day, { token: yamada, body: { action: 'remove', date, ids: [d.id] } });
+  assert.deepEqual(last.data.stops.map((s) => s.name), ['見本商店 一号店']);
+  assert.ok(last.data.ended);
+  // ほかのコースはそのまま
+  assert.equal(tab('配送').rows.filter((r) => r[2] === '水曜コース').length, 4);
+  assert.equal(tab('配送').rows.filter((r) => r[2] === 'コース表').length, 1);
+  // 入力の確かめ
+  assert.equal((await call(day, { token: yamada, body: { action: 'remove', date, ids: [] } })).status, 400);
+  assert.equal((await call(day, { token: yamada, body: { action: 'remove', date, ids: ['nothere1'] } })).status, 404);
+});
+
 test('配送の API は入力を確かめる', async () => {
   loadAppsScript(USERS);
   const yamada = await signIn('1111');

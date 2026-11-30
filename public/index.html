@@ -59,6 +59,7 @@
   .noteActs button.link { margin-left: 0; }
   .noteActs { flex-wrap: wrap; column-gap: 16px; row-gap: 0; }
   .noteActs.order { gap: 12px; font-size: 13px; }
+  button.link.danger, button.danger { color: #c62828; }
   .noteActs button.link:disabled { color: var(--muted); opacity: .45; }
   #viewer { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.88); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
     padding: calc(16px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
@@ -86,7 +87,7 @@
     padding: 10px max(16px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
   #bulkBar > * { margin-top: 0; }
   #bulkBar > a { flex: 1; text-align: center; }
-  #bulkBar > #bulkUndo { flex: 1; }
+  #bulkBar > #bulkUndo, #bulkBar > #bulkRemove { flex: 1; }
   main { padding-bottom: 96px; }
   a.btn { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); text-decoration: none; }
   .back { margin-top: 8px; padding: 12px; border: 2px solid var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--accent) 7%, var(--card)); display: grid; gap: 8px; }
@@ -170,6 +171,7 @@
   <div id="bulkBar" hidden>
     <a id="bulkDone" class="btn good" href="https://line.me/R/share" target="_blank" rel="noopener">完了 → LINE</a>
     <button id="bulkUndo" class="sub">取り消す</button>
+    <button id="bulkRemove" class="sub danger">消す</button>
     <button id="bulkClear" class="sub">やめる</button>
   </div>
 </main>
@@ -319,6 +321,12 @@
       const pinBtn = el('button', { className: 'link', textContent: '行き先を直す' });
       pinBtn.onclick = () => editPin(s, box, pinBtn);
       box.append(el('div', { className: 'noteActs' }, noteBtn, photoBtn, lockBtn, pinBtn, photoInput));
+      // 急にコースが変わったときなど：この配送先を今日のリストから消す（完了済みは消さない）
+      if (!s.doneAt && !pendingDone.has(s.id)) {
+        const removeBtn = el('button', { className: 'link danger', textContent: 'この配送先を消す' });
+        removeBtn.onclick = () => removeStops([s]);
+        box.querySelector('.noteActs').append(removeBtn);
+      }
       // 順番の入れ替え（同じ便の隣と）。入れ替えた順番は、そのコース・便の標準として次回も使う
       const sameRun = data.stops.filter((t) => (t.run ?? '') === (s.run ?? ''));
       const at = sameRun.findIndex((t) => t.id === s.id);
@@ -475,6 +483,23 @@
     }
   }
 
+  /** 配送先を消す（1件でも、選んだ分まとめてでも）。消した店は、急な追加か配送リストの読み込み直しで戻せる。 */
+  async function removeStops(list) {
+    if (!list.length) return;
+    const names = list.map((st) => st.name);
+    const text = list.length === 1 ? `「${names[0]}」` : `${list.length}件（${names.slice(0, 3).join('、')}${list.length > 3 ? ' ほか' : ''}）`;
+    if (!confirm(`${text}を、${day.date}（${day.course}）の配送先から消しますか？\n消した店は、「急な追加」か配送リストの読み込み直しで戻せます。`)) return;
+    try {
+      const data = await api('day', { method: 'POST', body: { action: 'remove', date: day.date, ids: list.map((st) => st.id) } });
+      list.forEach((st) => { picked.delete(st.id); lockChecked.delete(st.id); });
+      showDay(data);
+      say('dayMsg', `${data.removed}件を消しました。${data.skippedDone ? `（完了にした ${data.skippedDone}件は消していません）` : ''}`);
+      noteEnd(data);
+    } catch (error) {
+      say('dayMsg', error.message, true);
+    }
+  }
+
   async function moveStop(stop, dir, buttons) {
     buttons.forEach((b) => { b.disabled = true; });
     try {
@@ -603,6 +628,8 @@
     if (waiting) $('bulkDone').setAttribute('aria-disabled', 'true'); else $('bulkDone').removeAttribute('aria-disabled');
     $('bulkDone').textContent = waiting ? `🔑 施錠の確認がまだ ${waiting}件` : `選んだ ${list.length}件を完了 → LINE`;
     $('bulkDone').href = list.length ? lineUrl(doneLines(list).join('\n')) : 'https://line.me/R/share';
+    $('bulkRemove').hidden = list.length === 0;
+    $('bulkRemove').textContent = `${list.length}件を消す`;
     $('bulkUndo').hidden = undo.length === 0;
     $('bulkUndo').textContent = `${undo.length}件を取り消す`;
   }
@@ -961,6 +988,7 @@
   };
   $('bulkClear').onclick = () => { picked.clear(); showDay(day); };
   $('bulkUndo').onclick = () => undoMany(pickedDoneStops().map((st) => st.id));
+  $('bulkRemove').onclick = () => removeStops(pickedStops());
   $('undoLast').onclick = () => undoMany(lastBulk.filter((id) => day.stops.some((st) => st.id === id && st.doneAt)));
 
   async function loadPay() {
