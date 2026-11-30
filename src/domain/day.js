@@ -29,6 +29,18 @@ export function mergeLoaded(old, picked, { course, newId = newStopId } = {}) {
  * 1件足す。after 番目の次に入れる（0 なら先頭、空なら最後）。同じ ID がもうあれば何もしない（送り直し対策）。
  * 返り値 null は「変更なし」。
  */
+/**
+ * 配送先を消す（急にコースが変わったときなど）。完了済みは消さない（先に完了を戻す）。
+ * 返り値 {next, removed, done}：next は残りを詰めて番号を振り直したリスト。
+ */
+export function removeStops(old, ids) {
+  const want = new Set(ids);
+  const list = [...(old ?? [])].sort((a, b) => a.order - b.order);
+  const done = list.filter((s) => want.has(s.id) && s.doneAt).length;
+  const removed = list.filter((s) => want.has(s.id) && !s.doneAt).length;
+  return { next: renumber(list.filter((s) => !(want.has(s.id) && !s.doneAt))), removed, done };
+}
+
 export function insertStop(old, stop, { after = '', course } = {}) {
   const list = [...(old ?? [])].sort((a, b) => a.order - b.order);
   if (list.some((s) => s.id === stop.id)) return null;

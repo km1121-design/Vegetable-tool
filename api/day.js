@@ -10,6 +10,7 @@
  *   （配送リストは「日付＋コース」ごと。GET は ?course=、POST は body.course で開くコースを選ぶ。返り値の listed はその日にリストのあるコース）
  *   POST {action:'doneMany', date, ids, done}     … まとめて完了にする・戻す（done:false で戻す。最大 50 件。見つからない ID は missing に数を返す）
  *   POST {action:'note', date, name, text}        … 配送先の注意点を書く・直す（空で消す）。次の日以降も同じ配送先に出る
+ *   POST {action:'remove', date, ids}            … 配送先を消す（完了済みは消さない。残りは番号を振り直す）
  *   POST {action:'move', date, id, dir}          … 同じ便の隣と入れ替える（-1 上へ／1 下へ）。その便の順番を「並び順」タブに標準として覚え、次に読み込むときに当てる
  *   POST {action:'pin', date, name, value}       … 道案内の行き先を直す（Google マップのリンク・「緯度,経度」。'' で住所に戻す）
  *   POST {action:'lockMark', date, name, value}   … 鍵の印を手で決める（'あり' / 'なし' / '' で自動）。done・doneMany は locked / lockedIds で施錠確認の時刻も残す
@@ -23,7 +24,7 @@
 import { requireUser } from '../src/auth/users.js';
 import { runOps, read, upsert, replace } from '../src/storage/sheet.js';
 import { STOPS, NOTES, ORDERS, PAYS, COURSE_TAB, stopFromRow, stopToRow, noteFromRow, orderFromRow } from '../src/domain/tables.js';
-import { mergeLoaded, insertStop, newStopId, applySavedOrder, orderKey } from '../src/domain/day.js';
+import { mergeLoaded, insertStop, removeStops, newStopId, applySavedOrder, orderKey } from '../src/domain/day.js';
 import {
   DEPARTURE, DEPARTURE_NAME, courseBook, isDate, jstNow,
   parseListItems, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
@@ -285,6 +286,25 @@ export default async function handler(request, response) {
       const row = { 配送先キー: note.key, 会社名: note.name, 注意点: note.text, 更新者: note.text ? user.name : '', 更新日時: note.text ? `${now.date} ${now.time}` : '' };
       const results = await runOps(user.code, [upsert(NOTES, [row]), ...dayReads(date)]);
       return response.status(200).json(dayFrom(date, results, body.course));
+    }
+
+    if (action === 'remove') {
+      // 配送先を消す（急にコースが変わったときなど）。1件でもまとめてでも。完了済みは消さない
+      const date = body.date;
+      if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
+      const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(String))];
+      if (!ids.length || ids.length > 100 || !ids.every((id) => ID_RE.test(id))) return fail(response, 400, '消す配送先の選び方が正しくありません。');
+      const { all, book } = await readDay(user.code, date);
+      const target = all.find((s) => ids.includes(s.id));
+      if (!target) return fail(response, 404, 'その配送先が見つかりません。画面を読み込み直してください。');
+      const course = courseOf(target, date, book);
+      const { next, removed, done } = removeStops(all.filter((s) => courseOf(s, date, book) === course), ids);
+      if (!removed) return fail(response, 400, done ? '完了にした配送先は消せません。先に完了を戻してください。' : 'その配送先が見つかりません。画面を読み込み直してください。');
+      const rows = next.map((s) => stopToRow({ ...s, course }, date));
+      const results = await runOps(user.code, [replace(STOPS, { 日付: date, コース: course }, rows), ...dayReads(date)]);
+      const data = dayFrom(date, results, course);
+      // 残りが全部完了なら、終了も記録する
+      return response.status(200).json({ ...data, removed, skippedDone: done, ...(await syncEnd(user, date, data, { done: true, ids: new Set() })) });
     }
 
     if (action === 'move') {
