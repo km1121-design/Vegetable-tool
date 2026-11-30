@@ -54,6 +54,12 @@ export function stopToRow(s, date) {
   };
 }
 
+/** コースの一覧（事務所がシートで足す・外す）。1列目がコース名。 */
+export const COURSE_TAB = {
+  tab: 'コース',
+  header: ['コース', '曜日'],
+};
+
 export const ORDERS = {
   tab: '並び順',
   // 並びキーは「コース|便」。順番は配送先キーを改行でつないだもの

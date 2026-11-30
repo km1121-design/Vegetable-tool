@@ -10,8 +10,8 @@
 
 import { requireUser } from '../src/auth/users.js';
 import { runOps, read, upsert } from '../src/storage/sheet.js';
-import { STOPS, PAYS, stopFromRow, payFromRow } from '../src/domain/tables.js';
-import { courseForDate, isCourse, isDate, jstNow } from '../src/domain/route.js';
+import { STOPS, PAYS, COURSE_TAB, stopFromRow, payFromRow } from '../src/domain/tables.js';
+import { courseBook, isDate, jstNow } from '../src/domain/route.js';
 
 export default async function handler(request, response) {
   response.setHeader('Cache-Control', 'no-store');
@@ -36,11 +36,13 @@ export default async function handler(request, response) {
       if (!['start', 'end', 'cancelEnd'].includes(kind)) return response.status(400).json({ code: 'invalid', error: '操作の指定が正しくありません。' });
       const date = request.body?.date;
       if (!isDate(date)) return response.status(400).json({ code: 'invalid', error: '日付が正しくありません。' });
-      const course = isCourse(request.body?.course) ? request.body.course : courseForDate(date);
       const id = `${date}|${user.name}`;
-      const [stopsRes, payRes] = await runOps(user.code, [read(STOPS, { 日付: date }), read(PAYS, { 日当ID: id })]);
+      const [stopsRes, payRes, courseRes] = await runOps(user.code, [read(STOPS, { 日付: date }), read(PAYS, { 日当ID: id }), read(COURSE_TAB)]);
+      const book = courseBook(courseRes.rows);
+      const want = request.body?.course;
+      const course = book.has(want) || stopsRes.rows.some((r) => r['コース'] === want) ? want : book.forDate(date);
       // 同じ日に別のコースが走ることがあるので、件数はそのコースの分だけ数える
-      const stops = stopsRes.rows.map(stopFromRow).filter((s) => (s.course || courseForDate(date)) === course);
+      const stops = stopsRes.rows.map(stopFromRow).filter((s) => (s.course || book.forDate(date)) === course);
       const old = payRes.rows[0];
       if (!old && kind !== 'start') return response.status(409).json({ code: 'no_start', error: '先に「出発」を押してください。' });
       // 件数はその日の配送タブから数える（自分が完了にした数）
