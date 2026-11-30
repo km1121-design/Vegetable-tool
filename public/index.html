@@ -70,8 +70,7 @@
   button.link { background: transparent; color: var(--accent); padding: 2px 0; margin: 4px 0 0 2.5em; font-size: 14px; }
   a.btn.good { background: #2e7d32; border-color: #2e7d32; color: #fff; text-align: center; }
   a.btn.line { margin-top: 12px; }
-  #payRow > a.depart { flex: 1 1 40%; }
-  #payRow > #endBtn { flex: 1 1 25%; min-width: 6em; }
+  a.btn.depart { display: block; margin: 12px 0 4px; }
   .pick { flex: none; display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); margin: 0; white-space: nowrap; }
   .pick input { width: auto; margin: 0; padding: 0; }
   .tag.lock { border-color: #b26a00; color: #b26a00; font-weight: 700; }
@@ -124,9 +123,6 @@
         <div><label for="course">コース</label><select id="course"></select></div>
       </div>
       <p class="muted" id="departure"></p>
-      <div class="row" id="payRow">
-        <button id="endBtn">終了</button>
-      </div>
       <p class="msg" id="payMsg"></p>
     </section>
 
@@ -243,7 +239,6 @@
     if (!course.options.length) course.append(...data.courses.map((c) => el('option', { value: c, textContent: c })));
     course.value = data.course;
     $('departure').textContent = `出発地点：${data.departure}`;
-    renderDepart();
     const done = data.stops.filter((s) => s.doneAt).length;
     $('progress').textContent = data.stops.length ? `完了 ${done} / ${data.stops.length} 件` : '';
     if (!data.stops.length) say('dayMsg', 'この日の配送先はまだありません。下の「配送リストを読み込む」から PDF を選んでください。');
@@ -257,6 +252,7 @@
       if (s.pin) head.append(el('span', { className: 'tag', textContent: '📍 位置' }));
       if (s.lock) head.append(el('span', { className: 'tag lock', textContent: s.lockAt ? `🔑 施錠 ${s.lockAt}` : '🔑 鍵' }));
       const box = el('div', { className: `stop${s.doneAt ? ' done' : ''}${picked.has(s.id) ? ' picked' : ''}` }, head, el('div', { className: 'addr', textContent: s.address }));
+      box.dataset.id = s.id;
       // まとめて完了・取り消し：記録中でなければ「選ぶ」で選べる（未完了は完了に、完了済みは取り消しに）
       if (!pendingDone.has(s.id)) {
         const check = el('input', { type: 'checkbox', checked: picked.has(s.id) });
@@ -359,6 +355,7 @@
       box.append(el('div', { className: 'acts' }, el('a', { className: 'btn', href: s.mapUrl, target: '_blank', rel: 'noopener', textContent: '道案内' }), doneBtn));
       return box;
     }));
+    renderDepart();
     // 完了になった・消えた配送先は選んだものから外す
     for (const id of [...picked]) if (!data.stops.some((s) => s.id === id)) picked.delete(id);
     renderBulk();
@@ -596,6 +593,7 @@
     try {
       const data = await api('day', { method: 'POST', body: { action: 'doneMany', date: day.date, ids, done: false } });
       ids.forEach((id) => pendingDone.delete(id));
+      noteEnd(data);
       showDay(data);
       say('dayMsg', `${ids.length - (data.missing || 0)}件の完了を取り消しました。LINE で送った報告は、LINE のほうで取り消してください。`);
     } catch (error) {
@@ -622,11 +620,11 @@
   function departGroups() {
     const list = day ? day.stops : [];
     const runs = [...new Set(list.map((s) => s.run).filter(Boolean))];
-    if (!runs.length) return [{ label: '', count: list.length }];
-    return runs.map((run, i) => ({
-      label: run,
-      count: list.filter((s) => s.run === run || (!s.run && i === runs.length - 1)).length,
-    }));
+    if (!runs.length) return list.length ? [{ label: '', count: list.length, stops: list }] : [];
+    return runs.map((run, i) => {
+      const mine = list.filter((s) => s.run === run || (!s.run && i === runs.length - 1));
+      return { label: run, count: mine.length, stops: mine };
+    }).filter((g) => g.count);
   }
   const departReport = (g) => `${g.label}出発します（${g.count}件）`;
 
@@ -733,11 +731,13 @@
     card.hidden = false;
   }
 
+  /** 出発のボタンは、その便の最初の店の前に置く（便の無いコースは1つ目の店の前）。その便の店が1件でも完了したら出さない。 */
   function renderDepart() {
-    const row = $('payRow');
-    row.querySelectorAll('a.depart').forEach((a) => a.remove());
     for (const g of departGroups()) {
-      const a = el('a', { className: 'btn good line depart', href: lineUrl(departReport(g)), target: '_blank', rel: 'noopener', textContent: `${g.label}出発 → LINE` });
+      if (g.stops.some((s) => s.doneAt)) continue;
+      const first = $('stops').querySelector(`.stop[data-id="${CSS.escape(g.stops[0].id)}"]`);
+      if (!first) continue;
+      const a = el('a', { className: 'btn good depart', href: lineUrl(departReport(g)), target: '_blank', rel: 'noopener', textContent: `${g.label}出発 → LINE（${g.count}件）` });
       a.onclick = (event) => {
         if (!day || !day.stops.length) {
           event.preventDefault();
@@ -746,7 +746,7 @@
         }
         press('start');
       };
-      row.insertBefore(a, $('endBtn'));
+      first.before(a);
     }
   }
 
@@ -768,6 +768,7 @@
       pendingDone.delete(stop.id);
       lockChecked.delete(stop.id);
       showDay(data);
+      noteEnd(data);
     } catch (error) {
       pendingDone.delete(stop.id);
       button.disabled = false;
@@ -857,11 +858,13 @@
 
   /* ---------- 日当 ---------- */
 
+  /** 全部完了で終了が自動で記録された・取り消されたことを伝える。 */
+  function noteEnd(data) {
+    if (data.ended) { say('payMsg', `全部完了したので、終了 ${data.ended} を記録しました。お疲れ様でした。`); loadPay(); }
+    else if (data.endCleared) { say('payMsg', '完了を戻したので、終了の記録を消しました。全部完了にすると、また記録します。'); loadPay(); }
+  }
+
   async function press(kind) {
-    if (kind === 'end') {
-      const left = day ? day.stops.filter((s) => !s.doneAt).length : 0;
-      if (left && !confirm(`まだ完了にしていない配送先が ${left} 件あります。終了にしますか？`)) return;
-    }
     say('payMsg', '記録しています…');
     try {
       const { pay } = await api('nittou', { method: 'POST', body: { kind, date: $('date').value, course: $('course').value } });
@@ -871,7 +874,6 @@
       say('payMsg', error.message, true);
     }
   }
-  $('endBtn').onclick = () => press('end');
 
   $('bulkDone').onclick = async (event) => {
     const list = pickedStops();
@@ -894,6 +896,7 @@
       const data = await api('day', { method: 'POST', body: { action: 'doneMany', date: day.date, ids, lockedIds } });
       ids.forEach((id) => { pendingDone.delete(id); lockChecked.delete(id); });
       showDay(data);
+      noteEnd(data);
       showUndo(ids.filter((id) => data.stops.some((st) => st.id === id && st.doneAt)));
       if (data.missing) say('dayMsg', `${data.missing}件は見つからず、完了にできませんでした。画面を読み込み直して確かめてください。`, true);
     } catch (error) {
