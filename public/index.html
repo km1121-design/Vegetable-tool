@@ -291,9 +291,9 @@
       }
       const noteBtn = el('button', { className: 'link', textContent: s.caution ? '注意点を直す' : '注意点を書く' });
       noteBtn.onclick = () => editNote(s, box, noteBtn);
-      // 写真を足す（その場で撮る・スマホの写真から選ぶ）。1つの配送先に3枚まで
+      // 写真を足す（その場で撮る・スマホの写真から選ぶ）。1つの配送先に maxPhotos 枚まで（サーバーが決める）
       const photoInput = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
-      const photoBtn = el('button', { className: 'link', textContent: s.photos.length >= 3 ? '写真は3枚まで' : `写真を足す（あと${3 - s.photos.length}枚）`, disabled: s.photos.length >= 3 });
+      const photoBtn = el('button', { className: 'link', textContent: s.photos.length >= maxPhotos() ? `写真は${maxPhotos()}枚まで` : `写真を足す（あと${maxPhotos() - s.photos.length}枚）`, disabled: s.photos.length >= maxPhotos() });
       photoBtn.onclick = () => photoInput.click();
       photoInput.onchange = () => addPhoto(s, photoInput, photoBtn);
       // 鍵の印：備考・注意点の言葉で自動で付く。違うときは手で付け外し（次回もその印）
@@ -392,9 +392,11 @@
     }
   }
 
-  /** 写真を足す。いくつか選べば、空いている枚数（1つの配送先に3枚まで）だけ順に送る。 */
+  /** 1つの配送先に付けられる写真の枚数（サーバーの値。古いサーバーなら 3）。 */
+  const maxPhotos = () => Number(day?.maxPhotos) || 3;
+  /** 写真を足す。いくつか選べば、空いている枚数（1つの配送先に maxPhotos 枚まで）だけ順に送る。 */
   async function addPhoto(stop, input, button) {
-    const room = Math.max(0, 3 - stop.photos.length);
+    const room = Math.max(0, maxPhotos() - stop.photos.length);
     const chosen = [...input.files];
     input.value = '';
     if (!chosen.length || !room) return;
@@ -411,7 +413,7 @@
       }
       showDay(data);
       const over = chosen.length - files.length;
-      say('dayMsg', `「${stop.name}」に写真を${sent}枚足しました。${over ? `（1つの配送先に3枚までのため、${over}枚は足していません）` : ''}`, over > 0);
+      say('dayMsg', `「${stop.name}」に写真を${sent}枚足しました。${over ? `（1つの配送先に${maxPhotos()}枚までのため、${over}枚は足していません）` : ''}`, over > 0);
     } catch (error) {
       if (data) showDay(data);
       else { button.disabled = false; button.textContent = '写真を足す'; }

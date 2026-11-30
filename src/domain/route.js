@@ -277,7 +277,7 @@ export function looksLocked(...texts) {
 }
 
 /** 1つの配送先に付けられる写真の数。 */
-export const MAX_PHOTOS = 3;
+export const MAX_PHOTOS = 5;
 
 /**
  * 画面から来た写真（data:image/jpeg;base64,...）を確かめる。画面で縮めてから送るので、大きすぎるものは断る。
