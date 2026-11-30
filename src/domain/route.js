@@ -31,6 +31,34 @@ export function courseForDate(date) {
 
 export const isCourse = (name) => COURSES.some((c) => c.name === name);
 
+const WEEK = '日月火水木金土';
+
+/**
+ * コースの一覧（シートの「コース」タブ：コース・曜日）。行の順が画面の選び方の順。
+ * 曜日は「月火木金土」のように書く（空なら自動では選ばれず、手で選ぶだけ）。同じ曜日が複数あれば上の行。
+ * タブが無い・有効な行が無いときは COURSES（コース表・水曜コース・日曜コース）。
+ */
+export function courseBook(rows) {
+  const list = [];
+  for (const r of rows ?? []) {
+    const name = String(r?.['コース'] ?? '').trim().slice(0, 30);
+    if (!name || list.some((c) => c.name === name)) continue;
+    const days = [...new Set([...String(r?.['曜日'] ?? '').normalize('NFKC')].map((ch) => WEEK.indexOf(ch)).filter((d) => d >= 0))];
+    list.push({ name, days });
+  }
+  const use = list.length ? list : COURSES;
+  return {
+    list: use,
+    names: use.map((c) => c.name),
+    has: (name) => typeof name === 'string' && use.some((c) => c.name === name),
+    forDate(date) {
+      if (!isDate(date)) return use[0].name;
+      const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+      return (use.find((c) => c.days.includes(day)) ?? use[0]).name;
+    },
+  };
+}
+
 /** 日本時間の今の日付と時刻。 */
 export function jstNow(now = Date.now()) {
   const iso = new Date(now + 9 * 3600e3).toISOString();

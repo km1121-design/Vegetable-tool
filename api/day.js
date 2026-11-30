@@ -22,10 +22,10 @@
 
 import { requireUser } from '../src/auth/users.js';
 import { runOps, read, upsert, replace } from '../src/storage/sheet.js';
-import { STOPS, NOTES, ORDERS, PAYS, stopFromRow, stopToRow, noteFromRow, orderFromRow } from '../src/domain/tables.js';
+import { STOPS, NOTES, ORDERS, PAYS, COURSE_TAB, stopFromRow, stopToRow, noteFromRow, orderFromRow } from '../src/domain/tables.js';
 import { mergeLoaded, insertStop, newStopId, applySavedOrder, orderKey } from '../src/domain/day.js';
 import {
-  DEPARTURE, DEPARTURE_NAME, COURSES, courseForDate, isCourse, isDate, jstNow,
+  DEPARTURE, DEPARTURE_NAME, courseBook, isDate, jstNow,
   parseListItems, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
   parsePin, pinFromMapsUrl, isShortMapsUrl, goalOf,
   placeKey, cleanPhoto, MAX_PHOTOS,
@@ -40,8 +40,6 @@ function withLinks(date, stops, notes) {
   const left = list.filter((s) => !s.doneAt);
   return {
     date,
-    course: list[0]?.course || courseForDate(date),
-    courses: COURSES.map((c) => c.name),
     departure: DEPARTURE,
     // 1つの配送先に付けられる写真の枚数（画面の「あと○枚」に使う）
     maxPhotos: MAX_PHOTOS,
@@ -104,25 +102,25 @@ async function resolvePin(value) {
 }
 
 /** その日の配送先と注意点を読む op（書き込みの後ろに付けて、1回の呼び出しで最新を返す）。 */
-const dayReads = (date) => [read(STOPS, { 日付: date }), read(NOTES)];
+const dayReads = (date) => [read(STOPS, { 日付: date }), read(NOTES), read(COURSE_TAB)];
 
 /**
  * 同じ日に別のコースを並行して走れるよう、配送リストは「日付＋コース」ごと。
  * courseOf：行のコース（古い行で空なら曜日のコース）。
  */
-const courseOf = (s, date) => s.course || courseForDate(date);
+const courseOf = (s, date, book) => s.course || book.forDate(date);
 
-/** その日に配送リストがあるコース（コース表の順）。 */
-function listedCourses(all, date) {
-  const have = new Set(all.map((s) => courseOf(s, date)));
-  return COURSES.map((c) => c.name).filter((c) => have.has(c));
+/** その日に配送リストがあるコース（コースの一覧の順。一覧から外したコースのリストも後ろに出す）。 */
+function listedCourses(all, date, book) {
+  const have = [...new Set(all.map((s) => courseOf(s, date, book)))];
+  return [...book.names.filter((c) => have.includes(c)), ...have.filter((c) => !book.has(c))];
 }
 
 /** 開くコース：指定があればそれ。無ければ曜日のコース（その日にリストが無く、ほかのコースにだけあるならそのコース）。 */
-function pickCourse(all, want, date) {
-  if (isCourse(want)) return want;
-  const listed = listedCourses(all, date);
-  const def = courseForDate(date);
+function pickCourse(all, want, date, book) {
+  const listed = listedCourses(all, date, book);
+  if (book.has(want) || listed.includes(want)) return want;
+  const def = book.forDate(date);
   return !listed.length || listed.includes(def) ? def : listed[0];
 }
 
@@ -130,30 +128,36 @@ const sortStops = (list) => list.sort((a, b) => a.order - b.order);
 
 /** runOps の結果の最後の2つ（配送・注意点）から、画面に返す形（そのコースの分）を作る。 */
 function dayFrom(date, results, want) {
-  const [stops, notes] = results.slice(-2);
+  const [stops, notes, courseRows] = results.slice(-3);
+  const book = courseBook(courseRows.rows);
   const all = stops.rows.map(stopFromRow);
-  const course = pickCourse(all, want, date);
-  const list = sortStops(all.filter((s) => courseOf(s, date) === course));
+  const course = pickCourse(all, want, date, book);
+  const list = sortStops(all.filter((s) => courseOf(s, date, book) === course));
+  const listed = listedCourses(all, date, book);
   return {
     ...withLinks(date, list, notes.rows.map(noteFromRow).filter((n) => n.text || n.photos.length || n.lock || n.pin)),
     course,
-    // その日に配送リストのあるコース（画面のコースの選び方に出す）
-    listed: listedCourses(all, date),
+    // 画面のコースの選び方（シートの「コース」タブの順。一覧に無いがその日にリストのあるコースも）
+    courses: [...book.names, ...listed.filter((c) => !book.has(c))],
+    // その日に配送リストのあるコース
+    listed,
   };
 }
 
 /** 書き込んだ配送先（ID）のコース。見つからなければ want。 */
 function courseOfIds(results, ids, want, date) {
-  const all = results.at(-2).rows.map(stopFromRow);
+  const book = courseBook(results.at(-1).rows);
+  const all = results.at(-3).rows.map(stopFromRow);
   const hit = all.find((s) => ids.has(s.id));
-  return hit ? courseOf(hit, date) : want;
+  return hit ? courseOf(hit, date, book) : want;
 }
 
 async function readDay(code, date, want) {
   const results = await runOps(code, dayReads(date));
+  const book = courseBook(results[2].rows);
   const all = results[0].rows.map(stopFromRow);
-  const course = pickCourse(all, want, date);
-  return { results, all, course, stops: sortStops(all.filter((s) => courseOf(s, date) === course)) };
+  const course = pickCourse(all, want, date, book);
+  return { results, all, book, course, stops: sortStops(all.filter((s) => courseOf(s, date, book) === course)) };
 }
 
 export default async function handler(request, response) {
@@ -184,10 +188,11 @@ export default async function handler(request, response) {
       }
       const date = body.date;
       if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
-      const course = isCourse(body.course) ? body.course : courseForDate(date);
-      const [stopsNow, , ordersNow] = await runOps(user.code, [...dayReads(date), read(ORDERS)]);
+      const [stopsNow, , coursesNow, ordersNow] = await runOps(user.code, [...dayReads(date), read(ORDERS)]);
+      const book = courseBook(coursesNow.rows);
+      const course = book.has(body.course) ? body.course : book.forDate(date);
       // 入れ替えるのは、その日のこのコースの分だけ（ほかのコースのリストはそのまま）
-      const old = sortStops(stopsNow.rows.map(stopFromRow).filter((s) => courseOf(s, date) === course));
+      const old = sortStops(stopsNow.rows.map(stopFromRow).filter((s) => courseOf(s, date, book) === course));
       // 便ごとの並び順の標準（入れ替えた順番）があれば当てる
       const ordered = applySavedOrder(picked, ordersNow.rows.map(orderFromRow), course, placeKey);
       const next = mergeLoaded(old, ordered, { course });
@@ -261,10 +266,10 @@ export default async function handler(request, response) {
       if (!ID_RE.test(id)) return fail(response, 400, '配送先の指定が正しくありません。');
       const dir = body.dir === -1 ? -1 : body.dir === 1 ? 1 : 0;
       if (!dir) return fail(response, 400, '動かす向きの指定が正しくありません。');
-      const { all } = await readDay(user.code, date);
+      const { all, book } = await readDay(user.code, date);
       const target = all.find((s) => s.id === id);
       if (!target) return fail(response, 404, 'その配送先が見つかりません。画面を読み込み直してください。');
-      const stops = sortStops(all.filter((s) => courseOf(s, date) === courseOf(target, date)));
+      const stops = sortStops(all.filter((s) => courseOf(s, date, book) === courseOf(target, date, book)));
       const i = stops.findIndex((s) => s.id === id);
       const j = i + dir;
       const me = stops[i];
@@ -273,7 +278,7 @@ export default async function handler(request, response) {
       }
       const other = stops[j];
       [stops[i], stops[j]] = [other, me];
-      const course = courseOf(me, date);
+      const course = courseOf(me, date, book);
       const runList = stops.filter((s) => (s.run ?? '') === (me.run ?? ''));
       const now = jstNow();
       const results = await runOps(user.code, [

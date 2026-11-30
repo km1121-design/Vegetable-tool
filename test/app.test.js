@@ -729,6 +729,50 @@ test('同じ日に別のコース：別の人が別のコースを読み込ん�
   assert.equal(start.data.pay.course, 'コース表');
 });
 
+test('コースの一覧はシートの「コース」タブ：足したコースを選んで読み込め、曜日で自動で選ばれる', async () => {
+  // 決まった計算：タブが無ければ今までの3つ。曜日は「月火」のように書く。同じ曜日は上の行
+  const none = route.courseBook([]);
+  assert.deepEqual(none.names, ['コース表', '水曜コース', '日曜コース']);
+  assert.equal(none.forDate('2026-11-25'), '水曜コース');
+  const book = route.courseBook([
+    { コース: 'コース表', 曜日: '月火木金土' }, { コース: '水曜コース', 曜日: '水' }, { コース: '日曜コース', 曜日: '日' },
+    { コース: '新宿コース', 曜日: '火' }, { コース: '臨時便', 曜日: '' }, { コース: ' ', 曜日: '月' }, { コース: 'コース表', 曜日: '日' },
+  ]);
+  assert.deepEqual(book.names, ['コース表', '水曜コース', '日曜コース', '新宿コース', '臨時便']);
+  assert.equal(book.forDate('2026-11-24'), 'コース表', '火曜は上の行のコース表');
+  assert.equal(book.has('臨時便'), true);
+  assert.equal(book.has('ない'), false);
+
+  const { context, tab } = loadAppsScript(USERS);
+  runDirect(context, '9999', [{ op: 'upsert', tab: 'コース', header: ['コース', '曜日'], rows: [
+    { コース: 'コース表', 曜日: '月火木金土' }, { コース: '水曜コース', 曜日: '水' }, { コース: '日曜コース', 曜日: '日' }, { コース: '新宿コース', 曜日: '' },
+  ] }]);
+  const yamada = await signIn('1111');
+  const suzuki = await signIn('3333');
+  const date = '2026-11-24';
+  const first = await call(day, { token: yamada, method: 'GET', url: `/api/day?date=${date}` });
+  assert.deepEqual(first.data.courses, ['コース表', '水曜コース', '日曜コース', '新宿コース']);
+  assert.equal(first.data.course, 'コース表');
+  // 足したコースに読み込める（コース表と並行して）
+  await call(day, { token: yamada, body: { action: 'save', date, course: 'コース表', items: LIST_A } });
+  const shinjuku = await call(day, { token: suzuki, body: { action: 'save', date, course: '新宿コース', items: LIST_B } });
+  assert.equal(shinjuku.data.course, '新宿コース');
+  assert.deepEqual(shinjuku.data.listed, ['コース表', '新宿コース']);
+  assert.equal(tab('配送').rows.filter((r) => r[2] === '新宿コース').length, 4);
+  const start = await call(nittou, { token: suzuki, body: { kind: 'start', date, course: '新宿コース' } });
+  assert.equal(start.data.pay.course, '新宿コース');
+  assert.equal(start.data.pay.planned, 4);
+  // 一覧に無いコース名は、曜日のコースとして扱う
+  const odd = await call(day, { token: yamada, body: { action: 'save', date: '2026-11-26', course: 'ないコース', items: LIST_A } });
+  assert.equal(odd.data.course, 'コース表');
+  // 一覧から外しても、その日に読み込んだリストは開ける
+  runDirect(context, '9999', [{ op: 'replace', tab: 'コース', header: ['コース', '曜日'], where: { コース: '新宿コース' }, rows: [] }]);
+  const after = await call(day, { token: suzuki, method: 'GET', url: `/api/day?date=${date}&course=${encodeURIComponent('新宿コース')}` });
+  assert.equal(after.data.course, '新宿コース');
+  assert.equal(after.data.stops.length, 4);
+  assert.deepEqual(after.data.courses, ['コース表', '水曜コース', '日曜コース', '新宿コース']);
+});
+
 test('配送の API は入力を確かめる', async () => {
   loadAppsScript(USERS);
   const yamada = await signIn('1111');
