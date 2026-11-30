@@ -292,8 +292,8 @@
       const noteBtn = el('button', { className: 'link', textContent: s.caution ? '注意点を直す' : '注意点を書く' });
       noteBtn.onclick = () => editNote(s, box, noteBtn);
       // 写真を足す（その場で撮る・スマホの写真から選ぶ）。1つの配送先に3枚まで
-      const photoInput = el('input', { type: 'file', accept: 'image/*', hidden: true });
-      const photoBtn = el('button', { className: 'link', textContent: s.photos.length >= 3 ? '写真は3枚まで' : '写真を足す', disabled: s.photos.length >= 3 });
+      const photoInput = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+      const photoBtn = el('button', { className: 'link', textContent: s.photos.length >= 3 ? '写真は3枚まで' : `写真を足す（あと${3 - s.photos.length}枚）`, disabled: s.photos.length >= 3 });
       photoBtn.onclick = () => photoInput.click();
       photoInput.onchange = () => addPhoto(s, photoInput, photoBtn);
       // 鍵の印：備考・注意点の言葉で自動で付く。違うときは手で付け外し（次回もその印）
@@ -392,22 +392,33 @@
     }
   }
 
+  /** 写真を足す。いくつか選べば、空いている枚数（1つの配送先に3枚まで）だけ順に送る。 */
   async function addPhoto(stop, input, button) {
-    const file = input.files[0];
+    const room = Math.max(0, 3 - stop.photos.length);
+    const chosen = [...input.files];
     input.value = '';
-    if (!file) return;
+    if (!chosen.length || !room) return;
+    const files = chosen.slice(0, room);
     button.disabled = true;
-    button.textContent = '写真を送っています…';
+    let data = null;
+    let sent = 0;
     try {
-      const image = await shrinkPhoto(file);
-      showDay(await api('day', { method: 'POST', body: { action: 'photoAdd', date: day.date, name: stop.name, image } }));
-      say('dayMsg', `「${stop.name}」に写真を足しました。`);
+      for (const file of files) {
+        button.textContent = `写真を送っています（${sent + 1}/${files.length}）…`;
+        const image = await shrinkPhoto(file);
+        data = await api('day', { method: 'POST', body: { action: 'photoAdd', date: day.date, name: stop.name, image } });
+        sent += 1;
+      }
+      showDay(data);
+      const over = chosen.length - files.length;
+      say('dayMsg', `「${stop.name}」に写真を${sent}枚足しました。${over ? `（1つの配送先に3枚までのため、${over}枚は足していません）` : ''}`, over > 0);
     } catch (error) {
-      button.disabled = false;
-      button.textContent = '写真を足す';
-      say('dayMsg', error.message || '写真を送れませんでした。', true);
+      if (data) showDay(data);
+      else { button.disabled = false; button.textContent = '写真を足す'; }
+      say('dayMsg', `${sent ? `${sent}枚は足しました。` : ''}${error.message || '写真を送れませんでした。'}`, true);
     }
   }
+
 
   let viewing = null;
   function openPhoto(stop, id, index) {
