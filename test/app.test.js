@@ -221,17 +221,18 @@ test('PDF を読み込んで保存 → 完了 → 追加 → 読み込み直し�
   assert.equal(wed.data.course, '水曜コース');
   assert.equal(wed.data.stops.length, 4);
 
-  // 同じ日を読み込み直す：完了は残り、追加は最後に残る
+  // 同じ日を読み込み直す：完了は残り、追加は足した位置（2番目）に残る
   const again = await call(day, { token: yamada, body: { action: 'save', date, course: 'コース表', items: LIST_A } });
-  assert.deepEqual(again.data.stops.map((s) => s.name), ['見本商店 一号店', '見本食堂', '見本ビル 1F', '見本ビル 2F', '見本 追加店']);
-  assert.ok(again.data.stops[1].doneAt);
+  assert.deepEqual(again.data.stops.map((s) => s.name), ['見本商店 一号店', '見本 追加店', '見本食堂', '見本ビル 1F', '見本ビル 2F']);
+  assert.equal(again.data.stops[1].run, '1便', '入れた位置の便になる');
+  assert.ok(again.data.stops[2].doneAt);
   const got = await call(day, { token: yamada, method: 'GET', url: `/api/day?date=${date}` });
   assert.equal(got.data.stops.length, 5);
   assert.equal(tab('配送').rows.length, 1 + 5 + 4, '行が余分に増えない');
 
   // 完了を戻す
-  const undo = await call(day, { token: yamada, body: { action: 'done', date, id: again.data.stops[1].id, done: false } });
-  assert.equal(undo.data.stops[1].doneAt, '');
+  const undo = await call(day, { token: yamada, body: { action: 'done', date, id: again.data.stops[2].id, done: false } });
+  assert.equal(undo.data.stops[2].doneAt, '');
 });
 
 test('配送タブの行数が足りなくなっても、行を足して書き込める', async () => {
@@ -892,6 +893,38 @@ test('配送先を消す：1件でもまとめてでも消せて、番号を振�
   // 入力の確かめ
   assert.equal((await call(day, { token: yamada, body: { action: 'remove', date, ids: [] } })).status, 400);
   assert.equal((await call(day, { token: yamada, body: { action: 'remove', date, ids: ['nothere1'] } })).status, 404);
+});
+
+test('急な追加：「何番目」で入れられ、PDF を読み込む前に足しても読み込み後に同じ位置に残る。番号を指定して一度に動かせる', async () => {
+  const { tab } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const date = '2026-11-24';
+  // PDF を読み込む前に 1 番目へ足す
+  const pre = await call(day, { token: yamada, body: { action: 'add', date, course: 'コース表', at: '１', stop: { id: 'add00009', name: '見本 保育園', address: '東京都見本' } } });
+  assert.equal(pre.status, 200);
+  assert.deepEqual(pre.data.stops.map((s) => s.name), ['見本 保育園']);
+  const saved = await call(day, { token: yamada, body: { action: 'save', date, course: 'コース表', items: LIST_A } });
+  assert.deepEqual(saved.data.stops.map((s) => s.name), ['見本 保育園', '見本商店 一号店', '見本食堂', '見本ビル 1F', '見本ビル 2F'], '最後に回さない');
+  assert.equal(saved.data.stops[0].run, '1便');
+  // 何番目に入れる（3 番目）
+  const third = await call(day, { token: yamada, body: { action: 'add', date, at: 3, stop: { id: 'add00010', name: '見本 三番', address: '東京都見本' } } });
+  assert.equal(third.data.stops[2].name, '見本 三番');
+  assert.equal(third.data.stops[2].run, '1便');
+
+  // 番号を指定して一度に動かす（2便の店を 2便の先頭へ：便の外へは出ない）
+  const last = third.data.stops.at(-1);
+  assert.equal(last.run, '2便');
+  const jump = await call(day, { token: yamada, body: { action: 'move', date, id: last.id, to: 1 } });
+  assert.equal(jump.status, 200);
+  assert.equal(jump.data.movedTo, 5, '2便の先頭（5番）で止まる');
+  assert.deepEqual(jump.data.stops.map((s) => s.name), ['見本 保育園', '見本商店 一号店', '見本 三番', '見本食堂', '見本ビル 2F', '見本ビル 1F']);
+  assert.deepEqual(jump.data.stops.map((s) => s.no), [1, 2, 3, 4, 5, 6]);
+  // 1便の中で 4 番 → 1 番
+  const top = await call(day, { token: yamada, body: { action: 'move', date, id: jump.data.stops[3].id, to: '１' } });
+  assert.deepEqual(top.data.stops.slice(0, 4).map((s) => s.name), ['見本食堂', '見本 保育園', '見本商店 一号店', '見本 三番']);
+  assert.equal(tab('並び順').rows.find((r) => r[0] === 'コース表|1便')[3].split('\n')[0], '見本食堂', '標準として覚える');
+  assert.equal((await call(day, { token: yamada, body: { action: 'move', date, id: last.id, to: 0 } })).status, 400);
+  assert.equal((await call(day, { token: yamada, body: { action: 'add', date, at: 0, stop: { id: 'add00011', name: 'x', address: 'y' } } })).status, 400);
 });
 
 test('配送の API は入力を確かめる', async () => {

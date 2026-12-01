@@ -11,7 +11,7 @@
  *   POST {action:'doneMany', date, ids, done}     … まとめて完了にする・戻す（done:false で戻す。最大 50 件。見つからない ID は missing に数を返す）
  *   POST {action:'note', date, name, text}        … 配送先の注意点を書く・直す（空で消す）。次の日以降も同じ配送先に出る
  *   POST {action:'remove', date, ids}            … 配送先を消す（完了済みは消さない。残りは番号を振り直す）
- *   POST {action:'move', date, id, dir}          … 同じ便の隣と入れ替える（-1 上へ／1 下へ）。その便の順番を「並び順」タブに標準として覚え、次に読み込むときに当てる
+ *   POST {action:'move', date, id, dir | to}     … dir：同じ便の隣と入れ替え（-1 上へ／1 下へ）。to：番号を指定して一度に動かす（その便の中だけ）。その便の順番を「並び順」タブに標準として覚え、次に読み込むときに当てる
  *   POST {action:'pin', date, name, value}       … 道案内の行き先を直す（Google マップのリンク・「緯度,経度」。'' で住所に戻す）
  *   POST {action:'lockMark', date, name, value}   … 鍵の印を手で決める（'あり' / 'なし' / '' で自動）。done・doneMany は locked / lockedIds で施錠確認の時刻も残す
  *   POST {action:'photoAdd', date, name, images}  … 注意点に写真を足す（images: 何枚かまとめて。image 1枚でも可）（data:image/jpeg;base64,…。1つの配送先に MAX_PHOTOS（5）枚まで）
@@ -24,7 +24,7 @@
 import { requireUser } from '../src/auth/users.js';
 import { runOps, read, upsert, replace } from '../src/storage/sheet.js';
 import { STOPS, NOTES, ORDERS, PAYS, COURSE_TAB, stopFromRow, stopToRow, noteFromRow, orderFromRow } from '../src/domain/tables.js';
-import { mergeLoaded, insertStop, removeStops, newStopId, applySavedOrder, orderKey } from '../src/domain/day.js';
+import { mergeLoaded, insertStop, removeStops, moveStopTo, newStopId, applySavedOrder, orderKey } from '../src/domain/day.js';
 import {
   DEPARTURE, DEPARTURE_NAME, courseBook, isDate, jstNow,
   parseListItems, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
@@ -235,12 +235,15 @@ export default async function handler(request, response) {
       if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
       const { stop, error } = cleanStop(body.stop);
       if (error) return fail(response, 400, error);
-      const after = body.after === '' || body.after === null || body.after === undefined ? '' : Number(body.after);
-      if (after !== '' && (!Number.isInteger(after) || after < 0)) return fail(response, 400, '入れる位置は数字で入れてください。');
+      // at：何番目に入れるか（1 なら先頭）。after：何番の次か（前の画面の書き方）。全角の数字も受け付ける
+      const num = (v) => (v === '' || v === null || v === undefined ? '' : Number(String(v).normalize('NFKC').trim()));
+      const after = num(body.after);
+      const at = num(body.at);
+      if ((after !== '' && (!Number.isInteger(after) || after < 0)) || (at !== '' && (!Number.isInteger(at) || at < 1))) return fail(response, 400, '入れる位置は数字で入れてください。');
       const id = ID_RE.test(String(body.stop?.id ?? '')) ? String(body.stop.id) : newStopId();
       const read1 = await readDay(user.code, date, body.course);
       const { course } = read1;
-      const next = insertStop(read1.stops, { ...stop, id }, { after, course });
+      const next = insertStop(read1.stops, { ...stop, id }, { after, at, course });
       if (!next) return response.status(200).json(dayFrom(date, read1.results, course));
       const rows = next.map((s) => stopToRow({ ...s, course }, date));
       const results = await runOps(user.code, [replace(STOPS, { 日付: date, コース: course }, rows), ...dayReads(date)]);
@@ -314,12 +317,27 @@ export default async function handler(request, response) {
       const id = String(body.id ?? '');
       if (!ID_RE.test(id)) return fail(response, 400, '配送先の指定が正しくありません。');
       const dir = body.dir === -1 ? -1 : body.dir === 1 ? 1 : 0;
-      if (!dir) return fail(response, 400, '動かす向きの指定が正しくありません。');
+      const to = body.to === undefined || body.to === '' ? null : Number(String(body.to).normalize('NFKC').trim());
+      if (!dir && !(Number.isInteger(to) && to >= 1)) return fail(response, 400, '動かす先の指定が正しくありません。');
       const { all, book } = await readDay(user.code, date);
       const target = all.find((s) => s.id === id);
       if (!target) return fail(response, 404, 'その配送先が見つかりません。画面を読み込み直してください。');
       const stops = sortStops(all.filter((s) => courseOf(s, date, book) === courseOf(target, date, book)));
       const i = stops.findIndex((s) => s.id === id);
+      if (to !== null) {
+        // 番号を指定して一度に動かす（その便の中だけ）。動いた分だけ書き、その便の順番を標準として覚える
+        const moved = moveStopTo(stops, id, to);
+        const course = courseOf(target, date, book);
+        const me = moved.list.find((s) => s.id === id);
+        const runList = moved.list.filter((s) => (s.run ?? '') === (me.run ?? ''));
+        const now = jstNow();
+        const results = await runOps(user.code, [
+          ...(moved.changed.length ? [upsert(STOPS, moved.changed.map((s) => ({ 配送ID: s.id, 順番: String(s.order) })), { where: { 日付: date }, onlyExisting: true })] : []),
+          upsert(ORDERS, [{ 並びキー: orderKey(course, me.run), コース: course, 便: me.run ?? '', 順番: runList.map((s) => placeKey(s.name)).join('\n'), 更新者: user.name, 更新日時: `${now.date} ${now.time}` }]),
+          ...dayReads(date),
+        ]);
+        return response.status(200).json({ ...dayFrom(date, results, course), savedOrder: `${course}${me.run ? `の${me.run}` : ''}`, movedTo: moved.at });
+      }
       const j = i + dir;
       const me = stops[i];
       if (j < 0 || j >= stops.length || (stops[j].run ?? '') !== (me.run ?? '')) {

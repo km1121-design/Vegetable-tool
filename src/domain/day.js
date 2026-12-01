@@ -19,8 +19,11 @@ export function mergeLoaded(old, picked, { course, newId = newStopId } = {}) {
     const d = done.get(sameKey(s));
     return { id: newId(), course, run: s.run ?? '', name: s.name, address: s.address, note: s.note ?? '', added: false, doneAt: d?.doneAt ?? '', doneBy: d?.doneBy ?? '', lockAt: d?.lockAt ?? '' };
   });
-  for (const s of old ?? []) {
-    if (s.added && !keys.has(sameKey(s))) next.push({ ...s, course });
+  // 手で足した配送先は、足したときの番号の位置に残す（読み込む前に足していても最後に回さない）
+  const added = (old ?? []).filter((s) => s.added && !keys.has(sameKey(s))).sort((a, b) => a.order - b.order);
+  for (const s of added) {
+    const pos = Math.max(0, Math.min(next.length, (Number(s.order) || next.length + 1) - 1));
+    next.splice(pos, 0, { ...s, course, run: s.run || next[pos]?.run || next[pos - 1]?.run || '' });
   }
   return renumber(next);
 }
@@ -41,12 +44,17 @@ export function removeStops(old, ids) {
   return { next: renumber(list.filter((s) => !(want.has(s.id) && !s.doneAt))), removed, done };
 }
 
-export function insertStop(old, stop, { after = '', course } = {}) {
+export function insertStop(old, stop, { after = '', at = '', course } = {}) {
   const list = [...(old ?? [])].sort((a, b) => a.order - b.order);
   if (list.some((s) => s.id === stop.id)) return null;
-  const pos = after === '' || after === null || after === undefined ? list.length : Math.max(0, Math.min(list.length, Number(after)));
+  // at：何番目に入れるか（1 なら先頭）。after：何番の次か（前からの書き方）。どちらも空なら最後
+  const empty = (v) => v === '' || v === null || v === undefined;
+  const want = !empty(at) ? Number(at) - 1 : !empty(after) ? Number(after) : list.length;
+  const pos = Math.max(0, Math.min(list.length, want));
   const useCourse = list[0]?.course || course;
-  list.splice(pos, 0, { ...stop, course: useCourse, added: true, doneAt: '', doneBy: '', lockAt: '' });
+  // 1便・2便のある日は、入れた位置の便にする（先頭なら1件目の便、ほかは前の店の便）
+  const run = (pos > 0 ? list[pos - 1] : list[0])?.run ?? '';
+  list.splice(pos, 0, { ...stop, run: stop.run || run, course: useCourse, added: true, doneAt: '', doneBy: '', lockAt: '' });
   return renumber(list.map((s) => ({ ...s, course: s.course || useCourse })));
 }
 
@@ -72,4 +80,22 @@ export function applySavedOrder(list, orders, course, keyOf) {
     slots.forEach((pos, j) => { out[pos] = items[j]; });
   }
   return out;
+}
+
+/**
+ * 配送先を指定の番号（1 から）へ動かす。1便・2便のある日は、その便の中だけ（便の端で止める）。
+ * 返り値 {list, changed}：list は番号を振り直した全体、changed は番号が変わった配送先。
+ */
+export function moveStopTo(old, id, to) {
+  const list = [...(old ?? [])].sort((a, b) => a.order - b.order);
+  const from = list.findIndex((s) => s.id === id);
+  if (from < 0) return null;
+  const me = list[from];
+  const same = list.map((s, i) => ((s.run ?? '') === (me.run ?? '') ? i : -1)).filter((i) => i >= 0);
+  const target = Math.max(same[0], Math.min(same.at(-1), Number(to) - 1));
+  list.splice(from, 1);
+  list.splice(target, 0, me);
+  const next = renumber(list);
+  const before = new Map((old ?? []).map((s) => [s.id, s.order]));
+  return { list: next, changed: next.filter((s) => before.get(s.id) !== s.order), at: target + 1 };
 }
