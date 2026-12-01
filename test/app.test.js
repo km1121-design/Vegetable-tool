@@ -332,6 +332,42 @@ test('写真：注意点に足すとドライブのフォルダに入り、次�
   assert.equal((await call(day, { token: suzuki, body: { action: 'photoDelete', date: '2026-11-24', name: '見本商店 一号店', id: first.photos[0] } })).status, 404);
 });
 
+test('写真：何枚かまとめて1回で送れる。シートとの往復は2回。上限を超えた分はドライブに残さない', async () => {
+  const { tab, drive } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const date = '2026-11-24';
+  await call(day, { token: yamada, body: { action: 'save', date, items: LIST_A } });
+  const sheetFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (...args) => { calls += 1; return sheetFetch(...args); };
+  let three;
+  try {
+    three = await call(day, { token: yamada, body: { action: 'photoAdd', date, name: '見本食堂', images: [JPEG, JPEG, JPEG] } });
+  } finally {
+    globalThis.fetch = sheetFetch;
+  }
+  assert.equal(three.status, 200);
+  assert.equal(three.data.added, 3);
+  assert.equal(three.data.stops[1].photos.length, 3);
+  assert.ok(calls <= 3, `ログインの確かめ＋2回まで（${calls}回）`);
+  // 残り2枚のところに3枚：2枚だけ足し、1枚はごみ箱へ
+  const more = await call(day, { token: yamada, body: { action: 'photoAdd', date, name: '見本食堂', images: [JPEG, JPEG, JPEG] } });
+  assert.equal(more.data.added, 2);
+  assert.equal(more.data.skipped, 1);
+  assert.equal(more.data.stops[1].photos.length, 5);
+  const live = [...drive.files.values()].filter((f) => !f.trashed && !f.isFolder);
+  assert.equal(live.filter((f) => more.data.stops[1].photos.includes(f.id)).length, 5);
+  assert.equal([...drive.files.values()].filter((f) => f.trashed).length >= 1, true, 'あふれた分はごみ箱');
+  // もう空きが無ければ断り、置いたファイルも残さない
+  const full = await call(day, { token: yamada, body: { action: 'photoAdd', date, name: '見本食堂', images: [JPEG] } });
+  assert.equal(full.status, 400);
+  assert.match(full.data.error, /5枚まで/);
+  // 入力の確かめ
+  assert.equal((await call(day, { token: yamada, body: { action: 'photoAdd', date, name: '見本商店 一号店', images: [] } })).status, 400);
+  assert.equal((await call(day, { token: yamada, body: { action: 'photoAdd', date, name: '見本商店 一号店', images: [JPEG, 'data:text/plain;base64,AAAA'] } })).status, 400);
+  assert.equal(tab('注意点').rows.find((r) => r[0] === '見本食堂')[5].split(',').length, 5);
+});
+
 test('写真のフォルダは ID で覚える：名前を変えても・同じ名前のフォルダがあっても、前の写真が見られる', async () => {
   const { drive, props } = loadAppsScript(USERS);
   const yamada = await signIn('1111');
