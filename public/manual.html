@@ -38,6 +38,11 @@ body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.75 var(-
 .step { display: grid; grid-template-columns: 32px 1fr; gap: 4px 12px; align-items: start; }
 .step .n { grid-row: span 2; width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: var(--card); font-weight: 700; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
 .step > div { min-width: 0; display: grid; gap: 8px; }
+.shots { display: flex; flex-wrap: wrap; gap: 12px; margin: 4px 0; }
+figure.shot { margin: 0; flex: 1 1 200px; max-width: 300px; }
+figure.shot img { width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+figure.shot figcaption { font-size: 12px; color: var(--muted); margin-top: 4px; }
+p.shotnote { font-size: 12px; color: var(--muted); }
 ul.pts { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
 .chip { display: inline-block; font-size: 14px; font-weight: 700; padding: 0 10px; border-radius: 6px; line-height: 1.8; white-space: nowrap; }
 .chip.blue { background: var(--accent); color: var(--card); }
@@ -71,14 +76,17 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
         </ul></li>
       <li>利用コード（6けたの数字）は事務所から1人ずつ伝えます。入れて <span class="chip blue">はじめる</span> を押すと、その端末はログインしたままになり、次からは入れなくても開けます（「ログアウト」を押すか、90日以上開かなかったときだけ、入れ直します）。</li>
     </ul>
+        <div class="shots"><figure class="shot"><img src="/manual-img/01-login.png" alt="ログインの画面：利用コードを入れて「はじめる」" loading="lazy"><figcaption>ログインの画面：利用コードを入れて「はじめる」</figcaption></figure></div>
     <p class="note">利用コードは自分だけのものです。ほかの人に教えたり、LINE のグループに書いたりしないでください。</p>
   </section>
 
   <section class="card">
     <h2>毎日の流れ</h2>
+    <p class="shotnote">画面の写真は見本です（店名・住所は作りもの）。スマホでは「ファイルを選択」や時刻なども日本語で出ます。</p>
 
     <div class="step"><span class="n">1</span><h2>日付とコースを確かめる</h2>
       <div><p>いちばん上の「配送日」が今日になっているか見ます。コースは曜日で自動で選ばれます。</p>
+        <div class="shots"><figure class="shot"><img src="/manual-img/02-course.png" alt="配送日とコース。読み込み済みのコースには「（読み込み済み）」" loading="lazy"><figcaption>配送日とコース。読み込み済みのコースには「（読み込み済み）」</figcaption></figure></div>
         <ul class="pts"><li>曜日でコースが自動で選ばれます（月火木金は「新宿文京」、水曜は「GMO新宿」、土曜は「新宿文京渋谷」、日曜は「新宿渋谷」）。「平日渋谷コース」など曜日の決まっていないコースは、自分で選びます。事務所がコースを足すと、コースの選び方に出ます。</li>
           <li>同じ日に別のコースを走るときは、自分の走るコースを選びます。コースを選び替えると、その日のそのコースの配送先が開きます。配送リストを読み込み済みのコースには「（読み込み済み）」と出ます。</li>
           <li>配送リストは、選んでいるコースに読み込まれます。ほかの人が別のコースを読み込んでも、自分のコースのリストや完了は消えません。</li>
@@ -87,14 +95,16 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
     <div class="step"><span class="n">2</span><h2>配送リスト（PDF）を読み込む</h2>
       <div><p>LINE などで届いたその日の PDF を、いったんスマホに保存します。画面の下のほうの「配送リストを読み込む」で <span class="chip line">ファイルを選択</span> を押し、その PDF を選びます。</p>
+        <div class="shots"><figure class="shot"><img src="/manual-img/03-import.png" alt="読み取った中身を確かめて、青いボタンで保存" loading="lazy"><figcaption>読み取った中身を確かめて、青いボタンで保存</figcaption></figure></div>
         <ul class="pts">
           <li>「○件を読み取りました」と出たら、下の一覧で中身を確かめます。</li>
-          <li>✔ が付いている行があれば、✔ の行だけが並びます。✔ が無いリスト（水曜・日曜）は全部が並びます。</li>
+          <li>✔ が付いている行があれば、✔ の行だけが並びます。✔ が無いリストは全部が並びます。</li>
           <li>よければ <span class="chip blue">この内容でこの日の配送先にする</span> を押します。</li>
         </ul></div></div>
 
     <div class="step"><span class="n">3</span><h2>出発するときに「出発」</h2>
       <div><p>積み込みが終わって出るときに、配送先のいちばん上にある <span class="chip green">出発 → LINE</span> を押します。LINE が開くので、送り先（いつものグループ）を選んで送ってください。</p>
+        <div class="shots"><figure class="shot"><img src="/manual-img/04-depart.png" alt="1便の最初の店の前に「1便出発 → LINE」" loading="lazy"><figcaption>1便の最初の店の前に「1便出発 → LINE」</figcaption></figure><figure class="shot"><img src="/manual-img/10-run2.png" alt="2便の最初の店の前に「2便出発 → LINE」" loading="lazy"><figcaption>2便の最初の店の前に「2便出発 → LINE」</figcaption></figure></div>
         <ul class="pts">
           <li>LINE には「出発します（32件）」のような文が入っています。</li>
           <li>1便・2便のある日は、1便の最初の店の前に <span class="chip green">1便出発 → LINE</span>、2便の最初の店の前に <span class="chip green">2便出発 → LINE</span> が出ます。それぞれの便で出るときに押すと「1便出発します（7件）」「2便出発します（28件）」が入ります。</li>
@@ -104,6 +114,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
     <div class="step"><span class="n">4</span><h2>1件ずつ配る</h2>
       <div><p>配送先は配る順に、番号つきで並んでいます。</p>
+        <div class="shots"><figure class="shot"><img src="/manual-img/05-stop.png" alt="1件分の枠：灰色＝備考、オレンジ＝注意点と写真、下に「道案内」「完了 → LINE」" loading="lazy"><figcaption>1件分の枠：灰色＝備考、オレンジ＝注意点と写真、下に「道案内」「完了 → LINE」</figcaption></figure></div>
         <ul class="pts">
           <li>灰色の枠の中は備考です（時間、置き場所、キーボックスなど）。着く前に読んでください。</li>
           <li>オレンジの枠は「注意点」です。前にだれかが書いた、その店で気をつけることです。</li>
@@ -113,10 +124,12 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
           <li>同じビルなどで何件かまとめて届けたときは、それぞれの店の右上の「選ぶ」にチェックを付け、画面の下の <span class="chip green">選んだ ○件を完了 → LINE</span> を押します。まとめて完了になり、LINE には店ごとに1行ずつ「店名　3/20」が入ります。</li>
           <li>まとめて完了を間違えたときは、すぐ下に出る「まとめて取り消す」を押します。あとから戻すときは、完了済みの店の「選ぶ」にチェックを付けて、画面の下の <span class="chip line">○件を取り消す</span> を押します（LINE は開きません。送った報告は LINE のほうで取り消してください）。</li>
           <li>回る順番を変えたいときは、店の「順番 <span class="chip line">▲ 上へ</span> <span class="chip line">▼ 下へ</span>」で隣の店と入れ替えます（同じ便の中だけ）。入れ替えた順番はそのコース・便の標準として覚え、次に配送リストを読み込んだときもその順に並びます。</li>
-        </ul></div></div>
+        </ul>
+        <div class="shots"><figure class="shot"><img src="/manual-img/07-folded.png" alt="完了した店は1行にたたまれる（「ひらく ▾」で中身）" loading="lazy"><figcaption>完了した店は1行にたたまれる（「ひらく ▾」で中身）</figcaption></figure><figure class="shot"><img src="/manual-img/08-bulkbar.png" alt="「選ぶ」でチェックすると、画面の下にまとめての操作" loading="lazy"><figcaption>「選ぶ」でチェックすると、画面の下にまとめての操作</figcaption></figure></div></div></div>
 
     <div class="step"><span class="n">↩</span><h2>1便が終わったら、戻り予定を LINE で知らせる</h2>
       <div><p>1便・2便のあるコースでは、1便の最後の店を完了にすると、配送先の上に「1便が終わりました。メゾン新高島平へ戻ります」の枠が出ます。</p>
+        <div class="shots"><figure class="shot"><img src="/manual-img/09-back.png" alt="1便が終わると出る枠。戻り予定は自動で入る" loading="lazy"><figcaption>1便が終わると出る枠。戻り予定は自動で入る</figcaption></figure></div>
         <ul class="pts">
           <li><span class="chip line">メゾン新高島平へ道案内</span> を押すと、今いる場所からメゾン新高島平までを Google マップが案内します。</li>
           <li>枠が出ると、今いる場所から戻るまでの時間を予測して「戻り予定」に時刻が自動で入ります（はじめて使うときは「位置情報の利用」を聞かれるので「許可」してください）。</li>
@@ -127,6 +140,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
     <div class="step"><span class="n">🔑</span><h2>鍵のある店は「施錠した」を確かめてから完了</h2>
       <div><p>鍵を開けて入る店には、店名の横に <span class="chip line">🔑 鍵</span> の印が付き、オレンジの枠の「🔑 施錠した」が出ます。</p>
+        <div class="shots"><figure class="shot"><img src="/manual-img/06-lock.png" alt="「施錠した」にチェックすると「完了 → LINE」が押せる" loading="lazy"><figcaption>「施錠した」にチェックすると「完了 → LINE」が押せる</figcaption></figure></div>
         <ul class="pts">
           <li>置いたあと、鍵を閉めたことを確かめてから「施錠した」にチェックを付けます。チェックを付けるまで <span class="chip green">完了 → LINE</span> は押せません（「先に施錠確認」と出ます）。</li>
           <li>完了にすると、印が「🔑 施錠 ○:○○」に変わり、施錠を確かめた時刻が記録されます。まとめて完了のときも、選んだ鍵の店すべてにチェックが要ります。</li>
@@ -135,6 +149,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
     <div class="step"><span class="n">5</span><h2>急に増えた・減ったとき</h2>
       <div><p>リストに無い店に頼まれたときは、画面の下の「急な追加」に会社名と住所（あれば備考）を入れて <span class="chip blue">追加する</span> を押します。</p>
+        <div class="shots"><figure class="shot"><img src="/manual-img/11-add.png" alt="画面の下の「急な追加」" loading="lazy"><figcaption>画面の下の「急な追加」</figcaption></figure></div>
         <ul class="pts"><li>「何番の次に入れるか」に番号を入れると、その次に入ります。空のままなら最後です。</li>
           <li>急にコースが変わって行かなくなった店は、その店の <span class="chip line">この配送先を消す</span> で消せます。何件かまとめて消すときは、「選ぶ」にチェックを付けて、画面の下の「○件を消す」を押します。完了にした店は消せません（先に完了を戻します）。消した店は、「急な追加」か配送リストの読み込み直しで戻せます。</li></ul></div></div>
 

@@ -129,6 +129,9 @@ test('離れた文字のかけらの間には空白を入れ、くっついた�
 });
 
 test('見出しの無い PDF は分かる言葉で断る', () => {
+  // 見出しの文字が1字ずつに分かれていても落ちない
+  const split = [item(80, 62, '会'), item(84.5, 62, '社'), item(89, 62, '名'), item(300, 62, '住'), item(304.5, 62, '所'), item(180, 80, '見本')];
+  assert.match(route.parseListItems(split).error, /見出し/);
   assert.match(route.parseListItems([item(10, 10, 'こんにちは')]).error, /見出し/);
   assert.match(route.parseListItems([]).error, /見出し/);
 });

@@ -121,10 +121,12 @@ export function parseListItems(rawItems) {
       return text.includes('会社名') && text.includes('住所');
     });
     if (!headerLine) continue;
-    found = true;
 
     const center = (i) => i.x + i.w / 2;
     const head = (word) => headerLine.items.find((i) => i.s.includes(word));
+    // 見出しの文字が1字ずつに分かれている PDF などは位置が取れないので、この頁は読まない（落ちずに分かる文を返す）
+    if (!head('会社名') || !head('住所')) continue;
+    found = true;
     const nameX = center(head('会社名'));
     const addrX = center(head('住所'));
     const noteX = head('備考') ? center(head('備考')) : addrX + (addrX - nameX);
