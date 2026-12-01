@@ -927,6 +927,32 @@ test('急な追加：「何番目」で入れられ、PDF を読み込む前に�
   assert.equal((await call(day, { token: yamada, body: { action: 'add', date, at: 0, stop: { id: 'add00011', name: 'x', address: 'y' } } })).status, 400);
 });
 
+test('急な追加の候補：これまでに入った店を1つずつ・新しい日の住所と備考で返す（住所が「不明」ならほかの日の住所）', async () => {
+  // 決まった計算
+  const book = dayDomain.placeBook([
+    { date: '2026-11-20', name: '見本 保育園', address: '東京都見本1-1', note: '裏口' },
+    { date: '2026-12-02', name: '見本　保育園', address: '不明', note: '教えてもらう' },
+    { date: '2026-12-01', name: '見本食堂', address: '東京都見本2-2', note: '' },
+  ], route.placeKey);
+  assert.deepEqual(book, [
+    { name: '見本　保育園', address: '東京都見本1-1', note: '教えてもらう' },
+    { name: '見本食堂', address: '東京都見本2-2', note: '' },
+  ]);
+
+  loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const suzuki = await signIn('3333');
+  await call(day, { token: yamada, body: { action: 'save', date: '2026-11-24', items: LIST_A } });
+  await call(day, { token: yamada, body: { action: 'add', date: '2026-11-24', stop: { id: 'add00021', name: 'みどり見本保育園', address: '東京都見本区1-2-3', note: '門の横' } } });
+  const got = await call(day, { token: suzuki, method: 'GET', url: '/api/day?places=1' });
+  assert.equal(got.status, 200);
+  const hit = got.data.places.find((p) => p.name === 'みどり見本保育園');
+  assert.deepEqual(hit, { name: 'みどり見本保育園', address: '東京都見本区1-2-3', note: '門の横' }, 'ほかの人にも候補に出る');
+  assert.ok(got.data.places.some((p) => p.name === '見本食堂'), '配送リストで入った店も候補');
+  assert.equal(new Set(got.data.places.map((p) => route.placeKey(p.name))).size, got.data.places.length, '同じ店は1つ');
+  assert.equal((await call(day, { method: 'GET', url: '/api/day?places=1' })).status, 401);
+});
+
 test('配送の API は入力を確かめる', async () => {
   loadAppsScript(USERS);
   const yamada = await signIn('1111');
