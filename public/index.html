@@ -405,12 +405,13 @@
       const img = new Image();
       img.src = url;
       await img.decode();
-      const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+      // 長い辺 1024px・画質 0.68（置き場所が分かる大きさで、送る量を小さく）
+      const scale = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(img.naturalWidth * scale);
       canvas.height = Math.round(img.naturalHeight * scale);
       canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL('image/jpeg', 0.72);
+      return canvas.toDataURL('image/jpeg', 0.68);
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -426,22 +427,19 @@
     if (!chosen.length || !room) return;
     const files = chosen.slice(0, room);
     button.disabled = true;
-    let data = null;
-    let sent = 0;
+    button.textContent = `写真を準備しています（${files.length}枚）…`;
     try {
-      for (const file of files) {
-        button.textContent = `写真を送っています（${sent + 1}/${files.length}）…`;
-        const image = await shrinkPhoto(file);
-        data = await api('day', { method: 'POST', body: { action: 'photoAdd', date: day.date, name: stop.name, image } });
-        sent += 1;
-      }
+      // 先に全部を縮めてから、まとめて1回で送る（1枚ずつ送るより速い）
+      const images = await Promise.all(files.map((file) => shrinkPhoto(file).catch(() => { throw new Error('この写真は読めませんでした（HEIC などの形式かもしれません）。カメラで撮り直すか、別の写真を選んでください。'); })));
+      button.textContent = `写真を送っています（${files.length}枚）…`;
+      const data = await api('day', { method: 'POST', body: { action: 'photoAdd', date: day.date, name: stop.name, images } });
       showDay(data);
-      const over = chosen.length - files.length;
-      say('dayMsg', `「${stop.name}」に写真を${sent}枚足しました。${over ? `（1つの配送先に${maxPhotos()}枚までのため、${over}枚は足していません）` : ''}`, over > 0);
+      const over = chosen.length - files.length + (data.skipped || 0);
+      say('dayMsg', `「${stop.name}」に写真を${data.added ?? files.length}枚足しました。${over ? `（1つの配送先に${maxPhotos()}枚までのため、${over}枚は足していません）` : ''}`, over > 0);
     } catch (error) {
-      if (data) showDay(data);
-      else { button.disabled = false; button.textContent = '写真を足す'; }
-      say('dayMsg', `${sent ? `${sent}枚は足しました。` : ''}${error.message || '写真を送れませんでした。'}`, true);
+      button.disabled = false;
+      button.textContent = `写真を足す（あと${room}枚）`;
+      say('dayMsg', error.message || '写真を送れませんでした。', true);
     }
   }
 

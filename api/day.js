@@ -14,7 +14,7 @@
  *   POST {action:'move', date, id, dir}          … 同じ便の隣と入れ替える（-1 上へ／1 下へ）。その便の順番を「並び順」タブに標準として覚え、次に読み込むときに当てる
  *   POST {action:'pin', date, name, value}       … 道案内の行き先を直す（Google マップのリンク・「緯度,経度」。'' で住所に戻す）
  *   POST {action:'lockMark', date, name, value}   … 鍵の印を手で決める（'あり' / 'なし' / '' で自動）。done・doneMany は locked / lockedIds で施錠確認の時刻も残す
- *   POST {action:'photoAdd', date, name, image}   … 注意点に写真を足す（data:image/jpeg;base64,…。1つの配送先に MAX_PHOTOS（5）枚まで）
+ *   POST {action:'photoAdd', date, name, images}  … 注意点に写真を足す（images: 何枚かまとめて。image 1枚でも可）（data:image/jpeg;base64,…。1つの配送先に MAX_PHOTOS（5）枚まで）
  *   POST {action:'photoDelete', date, name, id}   … 注意点の写真を消す（ドライブのごみ箱へ）
  *
  * 読み取りは src/domain/route.js、その日の組み立ては src/domain/day.js の決まった計算で行う（AI は使わない）。
@@ -375,20 +375,36 @@ export default async function handler(request, response) {
       const name = String(body.name ?? '').trim().slice(0, 100);
       const key = placeKey(name);
       if (!key) return fail(response, 400, '配送先の名前がありません。');
-      const [found] = await runOps(user.code, [read(NOTES, { 配送先キー: key })]);
-      const current = found.rows[0] ? noteFromRow(found.rows[0]) : null;
-      const photos = current?.photos ?? [];
       const now = jstNow();
       const stamp = { 更新者: user.name, 更新日時: `${now.date} ${now.time}` };
       if (action === 'photoAdd') {
-        if (photos.length >= MAX_PHOTOS) return fail(response, 400, `写真は1つの配送先に${MAX_PHOTOS}枚までです。いらない写真を消してから足してください。`);
-        const photo = cleanPhoto(body.image);
-        if (photo.error) return fail(response, 400, photo.error);
-        const [put] = await runOps(user.code, [{ op: 'filePut', mime: photo.mime, data: photo.data, name: `${now.date} ${name}` }]);
-        const row = { 配送先キー: key, 会社名: current?.name || name, 写真: [...photos, put.id].join(','), ...(current?.text ? {} : stamp) };
-        const results = await runOps(user.code, [upsert(NOTES, [row]), ...dayReads(date)]);
-        return response.status(200).json(dayFrom(date, results, body.course));
+        // 何枚かまとめて1回で送れる（images）。シートとの往復は「今の注意点を読む＋ドライブに置く」と「注意点に書く＋画面を返す」の2回
+        const images = Array.isArray(body.images) ? body.images : [body.image];
+        if (!images.length || images.length > MAX_PHOTOS) return fail(response, 400, `写真は1つの配送先に${MAX_PHOTOS}枚までです。`);
+        const cleaned = images.map(cleanPhoto);
+        const bad = cleaned.find((x) => x.error);
+        if (bad) return fail(response, 400, bad.error);
+        const [found, ...puts] = await runOps(user.code, [
+          read(NOTES, { 配送先キー: key }),
+          ...cleaned.map((x) => ({ op: 'filePut', mime: x.mime, data: x.data, name: `${now.date} ${name}` })),
+        ]);
+        const current = found.rows[0] ? noteFromRow(found.rows[0]) : null;
+        const photos = current?.photos ?? [];
+        const room = Math.max(0, MAX_PHOTOS - photos.length);
+        const keep = puts.slice(0, room).map((x) => x.id);
+        // 上限を超えた分は、置いたファイルをすぐごみ箱へ
+        const drop = puts.slice(room).map((x) => ({ op: 'fileDelete', id: x.id }));
+        if (!keep.length) {
+          await runOps(user.code, drop);
+          return fail(response, 400, `写真は1つの配送先に${MAX_PHOTOS}枚までです。いらない写真を消してから足してください。`);
+        }
+        const row = { 配送先キー: key, 会社名: current?.name || name, 写真: [...photos, ...keep].join(','), ...(current?.text ? {} : stamp) };
+        const results = await runOps(user.code, [...drop, upsert(NOTES, [row]), ...dayReads(date)]);
+        return response.status(200).json({ ...dayFrom(date, results, body.course), added: keep.length, skipped: drop.length });
       }
+      const [found] = await runOps(user.code, [read(NOTES, { 配送先キー: key })]);
+      const current = found.rows[0] ? noteFromRow(found.rows[0]) : null;
+      const photos = current?.photos ?? [];
       const id = String(body.id ?? '');
       if (!photos.includes(id)) return fail(response, 404, 'その写真が見つかりません。画面を読み込み直してください。');
       const row = { 配送先キー: key, 写真: photos.filter((p) => p !== id).join(',') };
