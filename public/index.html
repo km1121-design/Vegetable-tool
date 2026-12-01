@@ -151,7 +151,7 @@
       <label for="addName">会社名</label><input id="addName">
       <label for="addAddress">住所</label><input id="addAddress">
       <label for="addNote">備考</label><textarea id="addNote" rows="2"></textarea>
-      <label for="addAfter">何番の次に入れるか（空なら最後）</label><input id="addAfter" inputmode="numeric">
+      <label for="addAfter">何番目に入れるか（1 なら先頭。空なら最後）</label><input id="addAfter" inputmode="numeric">
       <button id="addBtn">追加する</button>
       <p class="msg" id="addMsg"></p>
     </section>
@@ -336,7 +336,11 @@
       down.setAttribute('aria-label', `${s.name}を1つ下へ`);
       up.onclick = () => moveStop(s, -1, [up, down]);
       down.onclick = () => moveStop(s, 1, [up, down]);
-      box.append(el('div', { className: 'noteActs order' }, el('span', { className: 'muted', textContent: '順番' }), up, down));
+      // 番号を指定して一度に動かす（▲▼を何回も押さなくてよい）
+      const jump = el('button', { type: 'button', className: 'link', textContent: '○番へ', disabled: sameRun.length < 2 });
+      jump.setAttribute('aria-label', `${s.name}を番号を指定して動かす`);
+      jump.onclick = () => jumpStop(s, sameRun, [up, down, jump]);
+      box.append(el('div', { className: 'noteActs order' }, el('span', { className: 'muted', textContent: '順番' }), up, down, jump));
       // 鍵のある店は「施錠した」にチェックしてからでないと完了にできない
       let lockBox = null;
       if (s.lock && !s.doneAt && !pendingDone.has(s.id)) {
@@ -494,6 +498,25 @@
       say('dayMsg', `${data.removed}件を消しました。${data.skippedDone ? `（完了にした ${data.skippedDone}件は消していません）` : ''}`);
       noteEnd(data);
     } catch (error) {
+      say('dayMsg', error.message, true);
+    }
+  }
+
+  async function jumpStop(stop, sameRun, buttons) {
+    const first = sameRun[0].no;
+    const last = sameRun.at(-1).no;
+    const text = prompt(`「${stop.name}」を何番目に動かしますか？（今は ${stop.no} 番。${first}〜${last} 番の間）`, String(first));
+    if (text === null) return;
+    const to = Number(String(text).normalize('NFKC').trim());
+    if (!Number.isInteger(to) || to < 1) { say('dayMsg', '番号を数字で入れてください。', true); return; }
+    buttons.forEach((b) => { b.disabled = true; });
+    say('dayMsg', '動かしています…');
+    try {
+      const data = await api('day', { method: 'POST', body: { action: 'move', date: day.date, id: stop.id, to } });
+      showDay(data);
+      say('dayMsg', `「${stop.name}」を ${data.movedTo} 番へ動かしました。${data.savedOrder}は、次に配送リストを読み込むときもこの順番になります。`);
+    } catch (error) {
+      buttons.forEach((b) => { b.disabled = false; });
       say('dayMsg', error.message, true);
     }
   }
@@ -924,7 +947,7 @@
     $('addBtn').disabled = true;
     try {
       const id = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-      showDay(await api('day', { method: 'POST', body: { action: 'add', date: $('date').value, course: $('course').value, after: $('addAfter').value.trim(), stop: { id, name: $('addName').value, address: $('addAddress').value, note: $('addNote').value } } }));
+      showDay(await api('day', { method: 'POST', body: { action: 'add', date: $('date').value, course: $('course').value, at: $('addAfter').value.trim(), stop: { id, name: $('addName').value, address: $('addAddress').value, note: $('addNote').value } } }));
       say('addMsg', '追加しました。');
       $('addName').value = $('addAddress').value = $('addNote').value = $('addAfter').value = '';
       say('dayMsg', '');
