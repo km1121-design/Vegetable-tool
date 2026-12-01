@@ -99,3 +99,22 @@ export function moveStopTo(old, id, to) {
   const before = new Map((old ?? []).map((s) => [s.id, s.order]));
   return { list: next, changed: next.filter((s) => before.get(s.id) !== s.order), at: target + 1 };
 }
+
+/**
+ * 急な追加の候補：これまでに配送リスト・急な追加で入った店（同じ店は1つ。いちばん新しい日の住所・備考）。
+ * 住所が空や「不明」のときは、ほかの日の住所があればそちらを使う。新しい日の店ほど前。
+ * stops: [{date, name, address, note}]、keyOf: 店名 → 配送先キー
+ */
+export function placeBook(stops, keyOf, limit = 500) {
+  const unknown = (a) => !String(a ?? '').trim() || /^(不明|未定|\?|？)$/.test(String(a).trim());
+  const byKey = new Map();
+  const sorted = [...(stops ?? [])].filter((s) => s?.name).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  for (const s of sorted) {
+    const key = keyOf(s.name);
+    if (!key) continue;
+    const have = byKey.get(key);
+    if (!have) byKey.set(key, { name: s.name, address: unknown(s.address) ? '' : s.address, note: s.note ?? '', date: s.date });
+    else if (!have.address && !unknown(s.address)) have.address = s.address;
+  }
+  return [...byKey.values()].slice(0, limit).map(({ name, address, note }) => ({ name, address, note }));
+}

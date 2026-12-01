@@ -8,6 +8,7 @@
  *   POST {action:'done', date, id, done}          … 完了にする・戻す（時刻はサーバーの日本時間）
  *   （done・doneMany：その日が全部完了になったら日当の「終了」を自動で入れる（ended）。全部完了から戻したら消す（endCleared））
  *   （配送リストは「日付＋コース」ごと。GET は ?course=、POST は body.course で開くコースを選ぶ。返り値の listed はその日にリストのあるコース）
+ *   GET  ?places=1                               … 急な追加の候補（これまでに入った店。同じ店は1つ・新しい日の住所と備考）
  *   POST {action:'doneMany', date, ids, done}     … まとめて完了にする・戻す（done:false で戻す。最大 50 件。見つからない ID は missing に数を返す）
  *   POST {action:'note', date, name, text}        … 配送先の注意点を書く・直す（空で消す）。次の日以降も同じ配送先に出る
  *   POST {action:'remove', date, ids}            … 配送先を消す（完了済みは消さない。残りは番号を振り直す）
@@ -24,7 +25,7 @@
 import { requireUser } from '../src/auth/users.js';
 import { runOps, read, upsert, replace } from '../src/storage/sheet.js';
 import { STOPS, NOTES, ORDERS, PAYS, COURSE_TAB, stopFromRow, stopToRow, noteFromRow, orderFromRow } from '../src/domain/tables.js';
-import { mergeLoaded, insertStop, removeStops, moveStopTo, newStopId, applySavedOrder, orderKey } from '../src/domain/day.js';
+import { mergeLoaded, insertStop, removeStops, moveStopTo, placeBook, newStopId, applySavedOrder, orderKey } from '../src/domain/day.js';
 import {
   DEPARTURE, DEPARTURE_NAME, courseBook, isDate, jstNow,
   parseListItems, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
@@ -167,6 +168,11 @@ export default async function handler(request, response) {
   if (!user) return;
 
   try {
+    if (request.method === 'GET' && request.query?.places) {
+      // 急な追加の候補（これまでに入った店の名前・住所・備考）
+      const [all] = await runOps(user.code, [read(STOPS)]);
+      return response.status(200).json({ places: placeBook(all.rows.map(stopFromRow), placeKey) });
+    }
     if (request.method === 'GET') {
       const date = request.query?.date || jstNow().date;
       if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');

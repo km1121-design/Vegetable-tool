@@ -148,7 +148,8 @@
 
     <section>
       <h2>急な追加</h2>
-      <label for="addName">会社名</label><input id="addName">
+      <label for="addName">会社名</label><input id="addName" list="placeList" autocomplete="off"><datalist id="placeList"></datalist>
+      <p class="muted" id="placeHint">前に入ったことのある店は、名前を入れ始めると候補が出ます。選ぶと住所と備考も入ります。</p>
       <label for="addAddress">住所</label><input id="addAddress">
       <label for="addNote">備考</label><textarea id="addNote" rows="2"></textarea>
       <label for="addAfter">何番目に入れるか（1 なら先頭。空なら最後）</label><input id="addAfter" inputmode="numeric">
@@ -942,6 +943,29 @@
 
   /* ---------- 急な追加 ---------- */
 
+  /** 急な追加の候補（これまでに入った店）。会社名の欄を初めて触ったときに読む。 */
+  let places = null;
+  let placesLoading = null;
+  let autoFilled = { address: '', note: '' };
+  function loadPlaces(force = false) {
+    if (placesLoading && !force) return placesLoading;
+    placesLoading = api('day?places=1').then((data) => {
+      places = data.places ?? [];
+      $('placeList').replaceChildren(...places.map((p) => el('option', { value: p.name, label: p.address || '住所なし' })));
+    }).catch(() => { placesLoading = null; });
+    return placesLoading;
+  }
+  $('addName').onfocus = () => { loadPlaces(); };
+  $('addName').oninput = () => {
+    const hit = (places ?? []).find((p) => p.name === $('addName').value);
+    if (!hit) return;
+    // 空か、さっき候補で入れたままの欄だけを埋め直す（手で書いたものは消さない）
+    if (!$('addAddress').value || $('addAddress').value === autoFilled.address) $('addAddress').value = hit.address;
+    if (!$('addNote').value || $('addNote').value === autoFilled.note) $('addNote').value = hit.note;
+    autoFilled = { address: hit.address, note: hit.note };
+    say('addMsg', hit.address ? '前に入った住所と備考を入れました。違っていたら直してください。' : '前に入った店です。住所が分からないので入れてください。');
+  };
+
   $('addBtn').onclick = async () => {
     say('addMsg', '追加しています…');
     $('addBtn').disabled = true;
@@ -949,6 +973,8 @@
       const id = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
       showDay(await api('day', { method: 'POST', body: { action: 'add', date: $('date').value, course: $('course').value, at: $('addAfter').value.trim(), stop: { id, name: $('addName').value, address: $('addAddress').value, note: $('addNote').value } } }));
       say('addMsg', '追加しました。');
+      autoFilled = { address: '', note: '' };
+      loadPlaces(true);
       $('addName').value = $('addAddress').value = $('addNote').value = $('addAfter').value = '';
       say('dayMsg', '');
     } catch (error) {
