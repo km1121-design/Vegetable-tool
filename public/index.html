@@ -52,6 +52,7 @@
   .caution { margin: 6px 0 0 2.5em; padding: 8px 10px; border-left: 3px solid #b26a00; background: color-mix(in srgb, #ffb300 14%, var(--card)); border-radius: 0 6px 6px 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .caution b { display: block; font-size: 12px; color: var(--muted); }
   .caution small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .caution b.thumbsLabel { margin-top: 6px; }
   .thumbs { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
   .thumbs button { width: 72px; height: 72px; padding: 0; margin: 0; border-radius: 6px; overflow: hidden; background: var(--line); border: 1px solid var(--line); }
   .thumbs img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -296,6 +297,7 @@
       if (s.caution || s.photos.length) {
         const caution = el('div', { className: 'caution' }, el('b', { textContent: '注意点（次回も表示）' }), s.caution);
         if (s.photos.length) {
+          caution.append(el('b', { className: 'thumbsLabel', textContent: '案内写真（置き場所などの見本・毎回の記録ではありません）' }));
           caution.append(el('div', { className: 'thumbs' }, ...s.photos.map((id, i) => {
             const img = el('img', { alt: `${s.name}の写真 ${i + 1}` });
             loadPhoto(id).then((src) => { img.src = src; }).catch(() => { img.alt = '読めませんでした'; });
@@ -312,8 +314,13 @@
       noteBtn.onclick = () => editNote(s, box, noteBtn);
       // 写真を足す（その場で撮る・スマホの写真から選ぶ）。1つの配送先に maxPhotos 枚まで（サーバーが決める）
       const photoInput = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
-      const photoBtn = el('button', { className: 'link', textContent: s.photos.length >= maxPhotos() ? `写真は${maxPhotos()}枚まで` : `写真を足す（あと${maxPhotos() - s.photos.length}枚）`, disabled: s.photos.length >= maxPhotos() });
-      photoBtn.onclick = () => photoInput.click();
+      const photoBtn = el('button', { className: 'link', textContent: s.photos.length >= maxPhotos() ? `案内写真は${maxPhotos()}枚まで` : `案内写真を足す（あと${maxPhotos() - s.photos.length}枚）`, disabled: s.photos.length >= maxPhotos() });
+      // 案内写真は「次に配る人への置き場所の見本」。毎回の納品の記録ではないことを、初めて使うときに確かめる
+      photoBtn.onclick = () => {
+        if (!storage.get('enishi-photo-guide') && !confirm('「案内写真」は、次に配る人に置き場所やコンテナ回収の場所を見せるための写真です。\n毎回の納品の記録（置き配の証拠）ではありません。\n\n初めての店や、置き場所が変わったときに足してください（同じ写真を毎回足さないでください）。\n\n写真を選びますか？')) return;
+        storage.set('enishi-photo-guide', '1');
+        photoInput.click();
+      };
       photoInput.onchange = () => addPhoto(s, photoInput, photoBtn);
       // 鍵の印：備考・注意点の言葉で自動で付く。違うときは手で付け外し（次回もその印）
       const lockBtn = el('button', { className: 'link', textContent: s.lock ? '鍵の印を外す' : '鍵の印を付ける' });
@@ -440,10 +447,10 @@
       const data = await api('day', { method: 'POST', body: { action: 'photoAdd', date: day.date, name: stop.name, images } });
       showDay(data);
       const over = chosen.length - files.length + (data.skipped || 0);
-      say('dayMsg', `「${stop.name}」に写真を${data.added ?? files.length}枚足しました。${over ? `（1つの配送先に${maxPhotos()}枚までのため、${over}枚は足していません）` : ''}`, over > 0);
+      say('dayMsg', `「${stop.name}」に案内写真を${data.added ?? files.length}枚足しました。次に配る人にも見えます。${over ? `（1つの配送先に${maxPhotos()}枚までのため、${over}枚は足していません）` : ''}`, over > 0);
     } catch (error) {
       button.disabled = false;
-      button.textContent = `写真を足す（あと${room}枚）`;
+      button.textContent = `案内写真を足す（あと${room}枚）`;
       say('dayMsg', error.message || '写真を送れませんでした。', true);
     }
   }
