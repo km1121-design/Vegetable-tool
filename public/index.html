@@ -145,6 +145,7 @@
         <ul class="preview" id="previewList"></ul>
         <button id="saveList">この内容でこの日の配送先にする</button>
       </div>
+      <button id="pdfOrderBtn" class="sub" hidden>PDF の順番に戻す</button>
     </section>
 
     <section>
@@ -923,6 +924,25 @@
     }
     return out;
   }
+  /** 直前に読み込んだ PDF（標準で並べ替えたときだけ。PDF の順番に戻すのに使う）。 */
+  let lastSaved = null;
+  $('pdfOrderBtn').onclick = async () => {
+    if (!lastSaved) return;
+    $('pdfOrderBtn').disabled = true;
+    say('pdfMsg', 'PDF の順番に戻しています…');
+    try {
+      const { date, course, items } = lastSaved;
+      showDay(await api('day', { method: 'POST', body: { action: 'save', date, course, items, pdfOrder: true } }));
+      say('pdfMsg', 'PDF の順番に戻しました。完了と急な追加はそのままです。');
+      lastSaved = null;
+      $('pdfOrderBtn').hidden = true;
+    } catch (error) {
+      say('pdfMsg', error.message, true);
+    } finally {
+      $('pdfOrderBtn').disabled = false;
+    }
+  };
+
   $('saveList').onclick = async () => {
     if (!pdfItems) return;
     const course = $('course').value;
@@ -933,10 +953,16 @@
     $('saveList').disabled = true;
     say('pdfMsg', '保存しています…');
     try {
-      showDay(await api('day', { method: 'POST', body: { action: 'save', date: $('date').value, course, items: pdfItems } }));
+      const data = await api('day', { method: 'POST', body: { action: 'save', date: $('date').value, course, items: pdfItems } });
+      showDay(data);
       storage.set(courseKey(), course);
       lastPreview = null;
-      say('pdfMsg', '保存しました。');
+      // 並び順の標準（前に入れ替えた順番）で並べ替えたときは知らせて、PDF の順番に戻せるようにする
+      lastSaved = data.reordered ? { date: $('date').value, course, items: pdfItems } : null;
+      $('pdfOrderBtn').hidden = !lastSaved;
+      say('pdfMsg', data.reordered
+        ? `保存しました。前に入れ替えた順番（${course}の標準）に合わせて、${data.reordered}件の順番を並べ替えました。PDF の順番のままがよければ、下のボタンを押してください。`
+        : '保存しました。');
       $('preview').hidden = true;
       $('pdf').value = '';
       pdfItems = null;
@@ -1068,9 +1094,11 @@
   };
   $('month').onchange = loadPay;
   $('date').onchange = () => {
+    lastSaved = null; $('pdfOrderBtn').hidden = true;
     picked.clear(); showUndo([]); wantCourse = ''; $('course').replaceChildren(); say('payMsg', ''); loadDay(); };
   // コースを替えると、その日のそのコースのリストを開く（ほかの人が別のコースを走っていても混ざらない）
   $('course').onchange = () => {
+    lastSaved = null; $('pdfOrderBtn').hidden = true;
     picked.clear(); lockChecked.clear(); openDone.clear(); showUndo([]); say('payMsg', '');
     wantCourse = $('course').value; storage.set(courseKey(), wantCourse); loadDay();
     if (pdfItems) showPreview(pdfItems).catch((error) => say('pdfMsg', error.message, true)); };
