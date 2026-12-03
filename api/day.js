@@ -8,6 +8,7 @@
  *   POST {action:'done', date, id, done}          … 完了にする・戻す（時刻はサーバーの日本時間）
  *   （done・doneMany：その日が全部完了になったら日当の「終了」を自動で入れる（ended）。全部完了から戻したら消す（endCleared））
  *   （配送リストは「日付＋コース」ごと。GET は ?course=、POST は body.course で開くコースを選ぶ。返り値の listed はその日にリストのあるコース）
+ *   （save：返り値の reordered は、並び順の標準で位置が変わった店の数。pdfOrder: true で標準を当てずに PDF の順番のまま）
  *   GET  ?places=1                               … 急な追加の候補（これまでに入った店。同じ店は1つ・新しい日の住所と備考）
  *   POST {action:'doneMany', date, ids, done}     … まとめて完了にする・戻す（done:false で戻す。最大 50 件。見つからない ID は missing に数を返す）
  *   POST {action:'note', date, name, text}        … 配送先の注意点を書く・直す（空で消す）。次の日以降も同じ配送先に出る
@@ -229,11 +230,13 @@ export default async function handler(request, response) {
       const course = book.has(body.course) ? body.course : book.forDate(date);
       // 入れ替えるのは、その日のこのコースの分だけ（ほかのコースのリストはそのまま）
       const old = sortStops(stopsNow.rows.map(stopFromRow).filter((s) => courseOf(s, date, book) === course));
-      // 便ごとの並び順の標準（入れ替えた順番）があれば当てる
-      const ordered = applySavedOrder(picked, ordersNow.rows.map(orderFromRow), course, placeKey);
+      // 便ごとの並び順の標準（入れ替えた順番）があれば当てる。pdfOrder: true のときは当てずに PDF の順番のまま
+      const ordered = body.pdfOrder === true ? picked : applySavedOrder(picked, ordersNow.rows.map(orderFromRow), course, placeKey);
+      // 標準で位置が変わった店の数（画面で知らせて、PDF の順番に戻せるようにする）
+      const reordered = ordered.filter((s, i) => s !== picked[i]).length;
       const next = mergeLoaded(old, ordered, { course });
       const results = await runOps(user.code, [replace(STOPS, { 日付: date, コース: course }, next.map((s) => stopToRow(s, date))), ...dayReads(date)]);
-      return response.status(200).json(dayFrom(date, results, course));
+      return response.status(200).json({ ...dayFrom(date, results, course), reordered });
     }
 
     if (action === 'add') {

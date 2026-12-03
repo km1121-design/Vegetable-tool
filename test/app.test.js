@@ -674,6 +674,12 @@ test('並び順：入れ替えた順番を便ごとの標準として覚え、�
   // 別の日に同じコースの PDF を読み込むと、標準の順番になる
   const next = await call(day, { token: yamada, body: { action: 'save', date: '2026-11-26', course: 'コース表', items: LIST_A } });
   assert.deepEqual(next.data.stops.map((s) => s.name), ['見本商店 一号店', '見本食堂', '見本ビル 2F', '見本ビル 1F']);
+  assert.equal(next.data.reordered, 2, '標準で位置が変わった店の数を返す');
+  // PDF の順番のまま（標準を当てない）に戻せる。標準はそのまま
+  const raw = await call(day, { token: yamada, body: { action: 'save', date: '2026-11-26', course: 'コース表', items: LIST_A, pdfOrder: true } });
+  assert.deepEqual(raw.data.stops.map((s) => s.name), ['見本商店 一号店', '見本食堂', '見本ビル 1F', '見本ビル 2F']);
+  assert.equal(raw.data.reordered, 0);
+  assert.equal(tab('並び順').rows.length, 2, '標準は消さない');
   // ほかのコースには当てない
   const other = await call(day, { token: yamada, body: { action: 'save', date: '2026-11-27', course: '日曜コース', items: LIST_A } });
   assert.deepEqual(other.data.stops.map((s) => s.name), ['見本商店 一号店', '見本食堂', '見本ビル 1F', '見本ビル 2F']);
