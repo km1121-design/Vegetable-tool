@@ -62,6 +62,13 @@
   .noteActs.order { gap: 12px; font-size: 13px; }
   button.link.danger, button.danger { color: #c62828; }
   .noteActs button.link:disabled { color: var(--muted); opacity: .45; }
+  /* 注意点の入力枠：画面の上に出す（iPhone でキーボードを出してもページが飛ばないよう、後ろのページは止める） */
+  #editor { position: fixed; top: 0; left: 0; right: 0; z-index: 30; background: rgba(0,0,0,.45); height: 100%; }
+  #editor .sheet { background: var(--card); padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px; border-bottom: 1px solid var(--line); border-radius: 0 0 12px 12px; }
+  #editor .big { margin: 0 0 8px; }
+  #editor textarea { font-size: 16px; }
+  #editor .row > button { margin-top: 8px; }
+  body.locked { position: fixed; left: 0; right: 0; overflow: hidden; }
   #viewer { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.88); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
     padding: calc(16px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
   #viewer img { max-width: 100%; max-height: 75vh; object-fit: contain; border-radius: 6px; background: #222; }
@@ -165,6 +172,14 @@
       <p class="total" id="payTotal"></p>
       <table><thead><tr><th>日付</th><th id="nameHead" hidden>名前</th><th>コース</th><th>件数</th><th>出発</th><th>終了</th></tr></thead><tbody id="payList"></tbody></table>
     </section>
+  </div>
+  <div id="editor" hidden role="dialog" aria-modal="true" aria-labelledby="editorTitle">
+    <div class="sheet">
+      <p class="big" id="editorTitle"></p>
+      <textarea id="editorText" rows="6"></textarea>
+      <div class="row"><button id="editorSave">保存</button><button id="editorCancel" class="sub">やめる</button></div>
+      <p class="msg" id="editorMsg"></p>
+    </div>
   </div>
   <div id="viewer" hidden>
     <span class="cap" id="viewerCap"></span>
@@ -312,7 +327,7 @@
         box.append(caution);
       }
       const noteBtn = el('button', { className: 'link', textContent: s.caution ? '注意点を直す' : '注意点を書く' });
-      noteBtn.onclick = () => editNote(s, box, noteBtn);
+      noteBtn.onclick = () => editNote(s);
       // 写真を足す（その場で撮る・スマホの写真から選ぶ）。1つの配送先に maxPhotos 枚まで（サーバーが決める）
       const photoInput = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
       const photoBtn = el('button', { className: 'link', textContent: s.photos.length >= maxPhotos() ? `案内写真は${maxPhotos()}枚まで` : `案内写真を足す（あと${maxPhotos() - s.photos.length}枚）`, disabled: s.photos.length >= maxPhotos() });
@@ -579,28 +594,51 @@
     };
   }
 
-  function editNote(stop, box, opener) {
-    opener.hidden = true;
-    const area = el('textarea', { rows: 3, value: stop.caution || '', placeholder: '例：裏口のインターホンを押す／月曜は定休' });
-    const save = el('button', { textContent: '保存' });
-    const cancel = el('button', { className: 'sub', textContent: 'やめる' });
-    const msg = el('p', { className: 'msg' });
-    const form = el('div', { className: 'noteEdit' }, area, el('div', { className: 'row' }, save, cancel), msg);
-    box.append(form);
-    area.focus();
-    cancel.onclick = () => { form.remove(); opener.hidden = false; };
-    save.onclick = async () => {
-      save.disabled = true;
-      msg.textContent = '保存しています…';
-      try {
-        showDay(await api('day', { method: 'POST', body: { action: 'note', date: day.date, name: stop.name, text: area.value } }));
-      } catch (error) {
-        save.disabled = false;
-        msg.className = 'msg bad';
-        msg.textContent = error.message;
-      }
-    };
+  /** 注意点を書く・直す。画面の上の入力枠で（後ろのページは止めて、閉じたら元の位置に戻す）。 */
+  let editorStop = null;
+  let lockedY = 0;
+  function lockPage() {
+    lockedY = window.scrollY;
+    document.body.style.top = `-${lockedY}px`;
+    document.body.classList.add('locked');
   }
+  function unlockPage() {
+    document.body.classList.remove('locked');
+    document.body.style.top = '';
+    window.scrollTo(0, lockedY);
+  }
+  function editNote(stop) {
+    editorStop = stop;
+    $('editorTitle').textContent = `「${stop.name}」の注意点`;
+    $('editorText').value = stop.caution || '';
+    $('editorText').placeholder = '例：裏口のインターホンを押す／月曜は定休';
+    say('editorMsg', '次に配る人にも、次の日からも出ます。暗証番号やキーボックスの番号は書かないでください。');
+    $('editorSave').disabled = false;
+    lockPage();
+    $('editor').hidden = false;
+    $('editorText').focus({ preventScroll: true });
+  }
+  function closeEditor() {
+    $('editor').hidden = true;
+    editorStop = null;
+    unlockPage();
+  }
+  $('editorCancel').onclick = closeEditor;
+  $('editor').onclick = (event) => { if (event.target === $('editor')) closeEditor(); };
+  $('editorSave').onclick = async () => {
+    if (!editorStop) return;
+    $('editorSave').disabled = true;
+    say('editorMsg', '保存しています…');
+    try {
+      const data = await api('day', { method: 'POST', body: { action: 'note', date: day.date, name: editorStop.name, text: $('editorText').value } });
+      closeEditor();
+      showDay(data);
+    } catch (error) {
+      $('editorSave').disabled = false;
+      say('editorMsg', error.message, true);
+    }
+  };
+
 
   /* ---------- LINE への報告（LINE の送信画面を、文面を入れた状態で開く。送り先は本人が選ぶ） ---------- */
 
