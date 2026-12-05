@@ -31,5 +31,7 @@ export default async function handler(request, response) {
     latestScriptVersion: SCRIPT_VERSION,
     // 戻り時間の予測に Google の道路の所要時間を使えるか（キーそのものは返さない）
     roads: Boolean(process.env.GOOGLE_ROUTES_KEY?.trim()),
+    // 配送リストの写真を読み取れるか（Gemini のキーがあるか。キーそのものは返さない）
+    ocr: Boolean(process.env.GEMINI_API_KEY?.trim()),
   });
 }

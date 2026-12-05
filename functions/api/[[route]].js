@@ -12,8 +12,9 @@ import day from '../../api/day.js';
 import nittou from '../../api/nittou.js';
 import photo from '../../api/photo.js';
 import eta from '../../api/eta.js';
+import ocr from '../../api/ocr.js';
 
-const ROUTES = { health, login, day, nittou, photo, eta };
+const ROUTES = { health, login, day, nittou, photo, eta, ocr };
 
 const json = (status, data, headers = {}) => new Response(JSON.stringify(data), {
   status,

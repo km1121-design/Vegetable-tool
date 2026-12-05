@@ -18,6 +18,7 @@ const { default: day } = await import('../api/day.js');
 const { default: nittou } = await import('../api/nittou.js');
 const { default: health } = await import('../api/health.js');
 const { default: photo } = await import('../api/photo.js');
+const { default: ocr } = await import('../api/ocr.js');
 const { default: eta } = await import('../api/eta.js');
 const etaDomain = await import('../src/domain/eta.js');
 const route = await import('../src/domain/route.js');
@@ -957,6 +958,64 @@ test('急な追加の候補：これまでに入った店を1つずつ・新し�
   assert.ok(got.data.places.some((p) => p.name === '見本食堂'), '配送リストで入った店も候補');
   assert.equal(new Set(got.data.places.map((p) => route.placeKey(p.name))).size, got.data.places.length, '同じ店は1つ');
   assert.equal((await call(day, { method: 'GET', url: '/api/day?places=1' })).status, 401);
+});
+
+test('配送リストの写真：Gemini で読み取った行を、PDF と同じ確かめ・保存に使える（キーは返さない）', async () => {
+  const { tab } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const IMG = `data:image/jpeg;base64,${Buffer.from('fake-photo').toString('base64')}`;
+  // キーが無いときは分かる文で断る
+  delete process.env.GEMINI_API_KEY;
+  const none = await call(ocr, { token: yamada, body: { image: IMG } });
+  assert.equal(none.status, 501);
+  assert.match(none.data.error, /GEMINI_API_KEY/);
+
+  const sheetFetch = globalThis.fetch;
+  const sent = [];
+  const answer = { rows: [
+    { run: '', checked: false, name: '見本 リハビリ', address: '東京都北区見本6-13-13', note: '7:30〜11:30\n日付の紙は入れたまま' },
+    { run: '', checked: false, name: '', address: '（見出し）', note: '' },
+    { run: '', checked: false, name: '見本 カフェ', address: '東京都渋谷区見本2-1', note: '11時まで' },
+  ] };
+  globalThis.fetch = async (target, options = {}) => {
+    if (String(target).startsWith('https://generativelanguage.googleapis.com/')) {
+      sent.push({ url: String(target), headers: options.headers, body: JSON.parse(options.body) });
+      return { ok: true, status: 200, text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] }) };
+    }
+    return sheetFetch(target, options);
+  };
+  process.env.GEMINI_API_KEY = 'test-gemini-key';
+  try {
+    const got = await call(ocr, { token: yamada, body: { image: IMG } });
+    assert.equal(got.status, 200);
+    assert.equal(got.data.total, 2, '会社名の無い行は落とす');
+    assert.deepEqual(got.data.rows.map((r) => r.name), ['見本 リハビリ', '見本 カフェ']);
+    assert.equal(got.data.rows[0].note, '7:30〜11:30\n日付の紙は入れたまま');
+    assert.equal(sent[0].headers['x-goog-api-key'], 'test-gemini-key');
+    assert.equal(sent[0].body.generationConfig.temperature, 0);
+    assert.equal(sent[0].body.contents[0].parts[1].inline_data.mime_type, 'image/jpeg');
+    assert.ok(!JSON.stringify(got.data).includes('test-gemini-key'), 'キーは画面へ返さない');
+
+    // 読み取った行で、確かめ（preview）と保存（save）
+    const date = '2026-11-24';
+    const pre = await call(day, { token: yamada, body: { action: 'preview', rows: got.data.rows, date, course: 'コース表' } });
+    assert.equal(pre.status, 200);
+    assert.equal(pre.data.total, 2);
+    const saved = await call(day, { token: yamada, body: { action: 'save', rows: got.data.rows, date, course: 'コース表' } });
+    assert.deepEqual(saved.data.stops.map((s) => s.name), ['見本 リハビリ', '見本 カフェ']);
+    assert.equal(tab('配送').rows.length, 1 + 2);
+    assert.equal((await call(day, { token: yamada, body: { action: 'save', rows: [{ name: '' }], date } })).status, 400);
+
+    // 何も読めなければ分かる文で断る
+    answer.rows = [];
+    assert.equal((await call(ocr, { token: yamada, body: { image: IMG } })).status, 400);
+    // 写真でないものは断る
+    assert.equal((await call(ocr, { token: yamada, body: { image: 'data:text/plain;base64,AAAA' } })).status, 400);
+    assert.equal((await call(ocr, { body: { image: IMG } })).status, 401);
+  } finally {
+    delete process.env.GEMINI_API_KEY;
+    globalThis.fetch = sheetFetch;
+  }
 });
 
 test('配送の API は入力を確かめる', async () => {
