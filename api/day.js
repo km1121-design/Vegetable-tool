@@ -29,7 +29,7 @@ import { STOPS, NOTES, ORDERS, PAYS, COURSE_TAB, stopFromRow, stopToRow, noteFro
 import { mergeLoaded, insertStop, removeStops, moveStopTo, placeBook, newStopId, applySavedOrder, orderKey } from '../src/domain/day.js';
 import {
   DEPARTURE, DEPARTURE_NAME, courseBook, isDate, jstNow,
-  parseListItems, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
+  parseListItems, cleanRows, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
   parsePin, pinFromMapsUrl, isShortMapsUrl, goalOf,
   placeKey, cleanPhoto, MAX_PHOTOS,
 } from '../src/domain/route.js';
@@ -189,9 +189,16 @@ export default async function handler(request, response) {
     const action = body.action;
 
     if (action === 'preview' || action === 'save') {
-      if (!Array.isArray(body.items) || !body.items.length) return fail(response, 400, 'PDF から文字を読み取れませんでした。文字の入った PDF か確かめてください。');
-      if (body.items.length > MAX_ITEMS) return fail(response, 400, 'PDF が大きすぎます。');
-      const parsed = parseListItems(body.items);
+      // items：PDF から取り出した文字。rows：写真から読み取った行（/api/ocr）。どちらか
+      let parsed;
+      if (Array.isArray(body.rows)) {
+        parsed = cleanRows(body.rows);
+        if (!parsed.stops.length) return fail(response, 400, '配送先がありません。写真を撮り直してください。');
+      } else {
+        if (!Array.isArray(body.items) || !body.items.length) return fail(response, 400, 'PDF から文字を読み取れませんでした。文字の入った PDF か確かめてください。写真なら、配送リストの写真を選んでください。');
+        if (body.items.length > MAX_ITEMS) return fail(response, 400, 'PDF が大きすぎます。');
+        parsed = parseListItems(body.items);
+      }
       if (parsed.error) return fail(response, 400, parsed.error);
       const picked = pickStops(parsed.stops);
       if (action === 'preview') {

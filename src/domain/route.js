@@ -209,6 +209,28 @@ export function parseListItems(rawItems) {
 }
 
 /** ✔ が1つでもあれば ✔ の行だけ、無ければ全部。順番はリストのまま。 */
+/**
+ * 写真から読み取った行（または画面から送られた行）を、PDF を読んだときと同じ形にそろえる。
+ * 会社名の無い行は落とす。便は「1便」の形だけ受け付ける。返り値 {stops, checked}。
+ */
+export function cleanRows(rows) {
+  const stops = [];
+  for (const r of Array.isArray(rows) ? rows.slice(0, 300) : []) {
+    const name = clean(r?.name).slice(0, 100);
+    if (!name) continue;
+    const run = String(r?.run ?? '').normalize('NFKC').replace(/\s/g, '');
+    stops.push({
+      order: stops.length + 1,
+      run: /^\d{1,2}便$/.test(run) ? run : '',
+      name,
+      address: clean(r?.address).slice(0, 200),
+      note: String(r?.note ?? '').replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean).join('\n').slice(0, 500),
+      checked: r?.checked === true,
+    });
+  }
+  return { stops, checked: stops.filter((s) => s.checked).length };
+}
+
 export function pickStops(stops) {
   const list = Array.isArray(stops) ? stops : [];
   const anyChecked = list.some((s) => s.checked);
