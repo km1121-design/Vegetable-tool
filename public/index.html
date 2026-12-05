@@ -89,6 +89,14 @@
   a.btn.wait { background: var(--card); color: var(--muted); border-style: dashed; }
   .stop.folded { padding: 6px 6px 6px 0; }
   button.fold { display: block; margin: 2px 0 0 2.5em; padding: 2px 0; font-size: 13px; color: var(--muted); }
+  .tag.due { border-color: #b26a00; color: #b26a00; }
+  .tag.due.late { background: #c62828; border-color: #c62828; color: #fff; }
+  .lateRow { margin: 6px 0 0 2.5em; display: grid; gap: 6px; }
+  .lateRow .eta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .lateRow .eta label { margin: 0; font-weight: 700; }
+  .lateRow .eta input { width: auto; min-width: 7.5em; margin: 0; }
+  .lateRow .eta .plain { margin: 0; }
+  .lateRow > a, .lateRow > button { margin-top: 0; }
   .stop.picked { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
   #bulkBar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; gap: 8px; align-items: center;
     background: var(--card); border-top: 1px solid var(--line);
@@ -287,6 +295,8 @@
       if (s.run) head.append(el('span', { className: 'tag', textContent: s.run }));
       if (s.added) head.append(el('span', { className: 'tag', textContent: '追加' }));
       if (s.pin) head.append(el('span', { className: 'tag', textContent: '📍 位置' }));
+      // 時間指定（備考・注意点から読んだ締め切り）。今日で、締め切りの15分前を過ぎたら赤く
+      if (s.deadline && !s.doneAt) head.append(el('span', { className: `tag due${isLateSoon(data.date, s.deadline) ? ' late' : ''}`, textContent: `⏰ ${s.deadline}まで` }));
       if (s.lock) head.append(el('span', { className: 'tag lock', textContent: s.lockAt ? `🔑 施錠 ${s.lockAt}` : '🔑 鍵' }));
       const box = el('div', { className: `stop${s.doneAt ? ' done' : ''}${picked.has(s.id) ? ' picked' : ''}` }, head, el('div', { className: 'addr', textContent: s.address }));
       box.dataset.id = s.id;
@@ -406,6 +416,8 @@
         markDone(s, doneBtn);
       };
       box.append(el('div', { className: 'acts' }, el('a', { className: 'btn', href: s.mapUrl, target: '_blank', rel: 'noopener', textContent: '道案内' }), doneBtn));
+      // 時間指定に遅れそうなとき：着く予定の時刻を入れて LINE で知らせる
+      if (s.deadline && !s.doneAt && !pendingDone.has(s.id)) box.append(lateRow(s, data.date));
       return box;
     }));
     renderDepart();
@@ -775,6 +787,45 @@
     return null;
   }
   /** 今から minutes 分あとの時刻（5分単位に切り上げ）を "HH:MM" で。 */
+  /** 今日の締め切り（HH:MM）まで15分を切った・過ぎたか。 */
+  function isLateSoon(date, deadline) {
+    if (date !== today() || !/^\d{2}:\d{2}$/.test(deadline)) return false;
+    const now = new Date(Date.now() + 9 * 3600e3);
+    const mins = now.getUTCHours() * 60 + now.getUTCMinutes();
+    const [h, m] = deadline.split(':').map(Number);
+    return mins >= h * 60 + m - 15;
+  }
+  const lateReport = (stop, time) => `${stop.name}（${stop.deadline}まで）\n時間指定に遅れます。${time}頃に着く予定です。`;
+  /** 「⏰ 遅れる連絡 → LINE」：押すと着く予定の時刻を入れる欄が開き、LINE に文を入れて開く。 */
+  function lateRow(stop, date) {
+    const wrap = el('div', { className: 'lateRow' });
+    const open = el('button', { type: 'button', className: 'link', textContent: '⏰ 時間指定に遅れる連絡 → LINE' });
+    open.style.marginLeft = '0';
+    open.onclick = () => {
+      const time = el('input', { type: 'time', value: etaAfter(15), step: 300 });
+      time.setAttribute('aria-label', `${stop.name}に着く予定の時刻`);
+      const send = el('a', { className: 'btn good', target: '_blank', rel: 'noopener', textContent: '遅れる連絡 → LINE' });
+      const sync = () => { send.href = lineUrl(lateReport(stop, time.value || '--:--')); };
+      time.oninput = sync;
+      sync();
+      send.onclick = (event) => { if (!time.value) { event.preventDefault(); say('dayMsg', '着く予定の時刻を入れてください。', true); return; } sync(); };
+      const quick = [10, 20, 30, 45].map((m) => {
+        const b = el('button', { type: 'button', className: 'plain', textContent: `${m}分後` });
+        b.onclick = () => { time.value = etaAfter(m); sync(); };
+        return b;
+      });
+      const close = el('button', { type: 'button', className: 'plain', textContent: 'やめる' });
+      close.onclick = () => wrap.replaceChildren(open);
+      wrap.replaceChildren(
+        el('div', { className: 'eta' }, el('label', { textContent: `着く予定（${stop.deadline}まで）` }), time),
+        el('div', { className: 'eta' }, ...quick, close),
+        send,
+      );
+    };
+    wrap.append(open);
+    return wrap;
+  }
+
   function etaAfter(minutes) {
     const d = new Date(Date.now() + minutes * 60000);
     d.setSeconds(0, 0);
