@@ -795,7 +795,7 @@
     const [h, m] = deadline.split(':').map(Number);
     return mins >= h * 60 + m - 15;
   }
-  const lateReport = (stop, time) => `${stop.name}（${stop.deadline}まで）\n時間指定に遅れます。${time}頃に着く予定です。`;
+  const lateReport = (stop, time) => `${stop.name}（${stop.deadline}まで）\n時間指定に遅れます。${time}頃に着く予定です。申し訳ございません。`;
   /** 「⏰ 遅れる連絡 → LINE」：押すと着く予定の時刻を入れる欄が開き、LINE に文を入れて開く。 */
   function lateRow(stop, date) {
     const wrap = el('div', { className: 'lateRow' });
