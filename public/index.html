@@ -66,7 +66,7 @@
   #editor { position: fixed; top: 0; left: 0; right: 0; z-index: 30; background: rgba(0,0,0,.45); height: 100%; }
   #editor .sheet { background: var(--card); padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px; border-bottom: 1px solid var(--line); border-radius: 0 0 12px 12px; }
   #editor .big { margin: 0 0 8px; }
-  #editor textarea { font-size: 16px; }
+  #editor textarea, #editor input { font-size: 16px; }
   #editor .row > button { margin-top: 8px; }
   body.locked { position: fixed; left: 0; right: 0; overflow: hidden; }
   #viewer { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.88); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
@@ -184,8 +184,10 @@
   <div id="editor" hidden role="dialog" aria-modal="true" aria-labelledby="editorTitle">
     <div class="sheet">
       <p class="big" id="editorTitle"></p>
+      <p class="muted" id="editorHelp" hidden></p>
       <textarea id="editorText" rows="6"></textarea>
-      <div class="row"><button id="editorSave">保存</button><button id="editorCancel" class="sub">やめる</button></div>
+      <input id="editorUrl" type="url" hidden placeholder="Google マップの共有リンク">
+      <div class="row"><button id="editorSave">保存</button><button id="editorCancel" class="sub">やめる</button><button id="editorReset" class="sub" hidden>住所に戻す</button></div>
       <p class="msg" id="editorMsg"></p>
     </div>
   </div>
@@ -354,7 +356,7 @@
       lockBtn.onclick = () => setLockMark(s, lockBtn);
       // 道案内の行き先を直す（住所では違う場所に着くとき）。次回もその位置へ案内する
       const pinBtn = el('button', { className: 'link', textContent: '行き先を直す' });
-      pinBtn.onclick = () => editPin(s, box, pinBtn);
+      pinBtn.onclick = () => editPin(s);
       box.append(el('div', { className: 'noteActs' }, noteBtn, photoBtn, lockBtn, pinBtn, photoInput));
       // 急にコースが変わったときなど：この配送先を今日のリストから消す（完了済みは消さない）
       if (!s.doneAt && !pendingDone.has(s.id)) {
@@ -570,43 +572,6 @@
     }
   }
 
-  function editPin(stop, box, opener) {
-    opener.hidden = true;
-    const input = el('input', { type: 'url', value: stop.pin || '', placeholder: 'Google マップの共有リンク' });
-    input.setAttribute('aria-label', `${stop.name}の行き先（Google マップのリンク）`);
-    const save = el('button', { textContent: '保存' });
-    const cancel = el('button', { className: 'sub', textContent: 'やめる' });
-    const msg = el('p', { className: 'msg' });
-    const help = el('p', { className: 'muted', textContent: 'Google マップで着きたい場所を長押し → 「共有」→「リンクをコピー」で貼り付けます。次回からもこの場所へ道案内します。' });
-    const buttons = el('div', { className: 'row' }, save, cancel);
-    if (stop.pin) {
-      const reset = el('button', { className: 'sub', textContent: '住所に戻す' });
-      reset.onclick = () => send('');
-      buttons.append(reset);
-    }
-    const form = el('div', { className: 'noteEdit' }, help, input, buttons, msg);
-    box.append(form);
-    input.focus();
-    cancel.onclick = () => { form.remove(); opener.hidden = false; };
-    async function send(value) {
-      form.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-      msg.className = 'msg';
-      msg.textContent = '保存しています…';
-      try {
-        showDay(await api('day', { method: 'POST', body: { action: 'pin', date: day.date, name: stop.name, value } }));
-        say('dayMsg', value ? `「${stop.name}」の道案内を、指定した場所に向けました。次回からも同じです。` : `「${stop.name}」の道案内を住所に戻しました。`);
-      } catch (error) {
-        form.querySelectorAll('button').forEach((b) => { b.disabled = false; });
-        msg.className = 'msg bad';
-        msg.textContent = error.message;
-      }
-    }
-    save.onclick = () => {
-      if (!input.value.trim()) { msg.className = 'msg bad'; msg.textContent = 'リンクを貼り付けてください。'; return; }
-      send(input.value.trim());
-    };
-  }
-
   /** 注意点を書く・直す。画面の上の入力枠で（後ろのページは止めて、閉じたら元の位置に戻す）。 */
   let editorStop = null;
   let lockedY = 0;
@@ -620,7 +585,18 @@
     document.body.style.top = '';
     window.scrollTo(0, lockedY);
   }
+  /** 開く入力枠の中身を切り替える（注意点＝文、行き先＝リンク）。 */
+  let editorMode = 'note';
+  function setEditorMode(mode) {
+    editorMode = mode;
+    $('editorText').hidden = mode !== 'note';
+    $('editorUrl').hidden = mode !== 'pin';
+    $('editorHelp').hidden = mode !== 'pin';
+    $('editorReset').hidden = true;
+    $('editorReset').disabled = false;
+  }
   function editNote(stop) {
+    setEditorMode('note');
     editorStop = stop;
     $('editorTitle').textContent = `「${stop.name}」の注意点`;
     $('editorText').value = stop.caution || '';
@@ -631,6 +607,36 @@
     $('editor').hidden = false;
     $('editorText').focus({ preventScroll: true });
   }
+  /** 道案内の行き先を直す（住所では違う場所に着くとき）。次回もその位置へ案内する。入力は注意点と同じ上の枠で。 */
+  function editPin(stop) {
+    setEditorMode('pin');
+    editorStop = stop;
+    $('editorTitle').textContent = `「${stop.name}」の行き先`;
+    $('editorHelp').textContent = 'Google マップで着きたい場所を長押し → 「共有」→「リンクをコピー」で貼り付けます。次回からもこの場所へ道案内します。';
+    $('editorUrl').value = stop.pin || '';
+    $('editorUrl').setAttribute('aria-label', `${stop.name}の行き先（Google マップのリンク）`);
+    $('editorReset').hidden = !stop.pin;
+    say('editorMsg', '');
+    $('editorSave').disabled = false;
+    lockPage();
+    $('editor').hidden = false;
+    $('editorUrl').focus({ preventScroll: true });
+  }
+  async function savePin(value) {
+    const stop = editorStop;
+    [$('editorSave'), $('editorReset')].forEach((b) => { b.disabled = true; });
+    say('editorMsg', '保存しています…');
+    try {
+      const data = await api('day', { method: 'POST', body: { action: 'pin', date: day.date, name: stop.name, value } });
+      closeEditor();
+      showDay(data);
+      say('dayMsg', value ? `「${stop.name}」の道案内を、指定した場所に向けました。次回からも同じです。` : `「${stop.name}」の道案内を住所に戻しました。`);
+    } catch (error) {
+      [$('editorSave'), $('editorReset')].forEach((b) => { b.disabled = false; });
+      say('editorMsg', error.message, true);
+    }
+  }
+  $('editorReset').onclick = () => { if (editorStop) savePin(''); };
   function closeEditor() {
     $('editor').hidden = true;
     editorStop = null;
@@ -640,6 +646,12 @@
   $('editor').onclick = (event) => { if (event.target === $('editor')) closeEditor(); };
   $('editorSave').onclick = async () => {
     if (!editorStop) return;
+    if (editorMode === 'pin') {
+      const value = $('editorUrl').value.trim();
+      if (!value) { say('editorMsg', 'リンクを貼り付けてください。', true); return; }
+      savePin(value);
+      return;
+    }
     $('editorSave').disabled = true;
     say('editorMsg', '保存しています…');
     try {
