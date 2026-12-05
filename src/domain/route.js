@@ -273,6 +273,35 @@ export function cleanNote(input) {
   return { note: { key, name, text } };
 }
 
+/**
+ * 備考・注意点から、時間指定の締め切り（"HH:MM"）を読む。読めなければ ''。
+ * 「10時まで」「9時30分まで」「10時半まで」「11時までに納品」「13:00まで」「納品時間7:30〜11:30」（終わりの時刻）。
+ * 「14時まで（土日11時まで）」のように土日だけ違うときは、date（YYYY-MM-DD）が土日ならそちら。
+ */
+export function deadlineOf(text, date = '') {
+  const t = String(text ?? '').normalize('NFKC');
+  const hm = (h, m, half) => {
+    const hh = Number(h);
+    const mm = half ? 30 : Number(m || 0);
+    return hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 ? `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}` : '';
+  };
+  const day = isDate(date) ? new Date(`${date}T00:00:00Z`).getUTCDay() : -1;
+  if (day === 0 || day === 6) {
+    const w = t.match(/土日(?:は|祝)?\s*(\d{1,2})時(?:(\d{1,2})分|(半))?\s*まで/);
+    if (w) return hm(w[1], w[2], w[3]);
+  }
+  const plain = t.replace(/[(（][^)）]*土日[^)）]*[)）]/g, '');
+  const range = plain.match(/(\d{1,2}):(\d{2})\s*[〜~～ー\-]\s*(\d{1,2}):(\d{2})/);
+  const colon = plain.match(/(\d{1,2}):(\d{2})\s*まで/);
+  const kanji = plain.match(/(\d{1,2})時(?:(\d{1,2})分|(半))?\s*まで/);
+  const hits = [
+    range && { at: range.index, v: hm(range[3], range[4]) },
+    colon && { at: colon.index, v: hm(colon[1], colon[2]) },
+    kanji && { at: kanji.index, v: hm(kanji[1], kanji[2], kanji[3]) },
+  ].filter((x) => x && x.v).sort((a, b) => a.at - b.at);
+  return hits[0]?.v ?? '';
+}
+
 /** 「35.708461,139.733663」の形の位置にそろえる。読めなければ ''。日本のあたりだけ受け付ける。 */
 export function parsePin(text) {
   const m = String(text ?? '').normalize('NFKC').match(/^\s*(-?\d{1,3}\.\d+)\s*[,、]\s*(-?\d{1,3}\.\d+)\s*$/);

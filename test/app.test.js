@@ -1018,6 +1018,28 @@ test('配送リストの写真：Gemini で読み取った行を、PDF と同じ
   }
 });
 
+test('時間指定：備考・注意点から締め切りを読む（土日だけ違う指定も）。配送先に deadline を付ける', async () => {
+  const d = route.deadlineOf;
+  assert.equal(d('10時まで'), '10:00');
+  assert.equal(d('9時30分まで'), '09:30');
+  assert.equal(d('10時半まで'), '10:30');
+  assert.equal(d('11時までに納品'), '11:00');
+  assert.equal(d('納品時間7:30〜11:30 納品方法は別紙参照'), '11:30');
+  assert.equal(d('１３：００まで'), '13:00', '全角も');
+  assert.equal(d('キーボックス 14時まで（土日11時まで）', '2026-12-04'), '14:00', '金曜');
+  assert.equal(d('キーボックス 14時まで（土日11時まで）', '2026-12-05'), '11:00', '土曜');
+  assert.equal(d('不在時置き配'), '');
+  assert.equal(d('25時まで'), '');
+
+  loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const saved = await call(day, { token: yamada, body: { action: 'save', date: '2026-11-24', items: LIST_A } });
+  assert.deepEqual(saved.data.stops.map((s) => s.deadline), ['09:00', '08:00', '', '']);
+  // 注意点に書いた時間指定も読む
+  const noted = await call(day, { token: yamada, body: { action: 'note', date: '2026-11-24', name: '見本ビル 1F', text: '10時半までに納品' } });
+  assert.equal(noted.data.stops[2].deadline, '10:30');
+});
+
 test('配送の API は入力を確かめる', async () => {
   loadAppsScript(USERS);
   const yamada = await signIn('1111');

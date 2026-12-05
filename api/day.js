@@ -30,7 +30,7 @@ import { mergeLoaded, insertStop, removeStops, moveStopTo, placeBook, newStopId,
 import {
   DEPARTURE, DEPARTURE_NAME, courseBook, isDate, jstNow,
   parseListItems, cleanRows, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
-  parsePin, pinFromMapsUrl, isShortMapsUrl, goalOf,
+  parsePin, pinFromMapsUrl, isShortMapsUrl, goalOf, deadlineOf,
   placeKey, cleanPhoto, MAX_PHOTOS,
 } from '../src/domain/route.js';
 
@@ -39,7 +39,8 @@ const MAX_ITEMS = 20000;
 const fail = (response, status, error) => response.status(status).json({ code: status === 400 ? 'invalid' : 'server', error });
 
 function withLinks(date, stops, notes) {
-  const list = attachNotes(stops, notes).map((s, i) => ({ ...s, no: i + 1, mapUrl: directionsLink(goalOf(s)) }));
+  // deadline：備考・注意点の時間指定（"HH:MM"。無ければ ''）。遅れる連絡に使う
+  const list = attachNotes(stops, notes).map((s, i) => ({ ...s, no: i + 1, mapUrl: directionsLink(goalOf(s)), deadline: deadlineOf(`${s.note}\n${s.caution ?? ''}`, date) }));
   const left = list.filter((s) => !s.doneAt);
   return {
     date,
