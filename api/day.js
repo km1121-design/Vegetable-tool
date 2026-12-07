@@ -181,7 +181,10 @@ export default async function handler(request, response) {
       // コースの指定が無ければ、その日に自分が出発を押したコース（日当）を開く
       const [pay, ...results] = await runOps(user.code, [read(PAYS, { 日当ID: `${date}|${user.name}` }), ...dayReads(date)]);
       const mine = String(pay.rows[0]?.['コース'] ?? '');
-      const want = request.query?.course || (results[0].rows.some((r) => r['コース'] === mine) ? mine : '');
+      // それも無ければ、この端末で最後に選んだコース（prefer）にその日のリストがあれば、そちらを開く（画面からの2回目の呼び出しを省く）
+      const prefer = String(request.query?.prefer ?? '');
+      const listedHas = (c) => c && results[0].rows.some((r) => r['コース'] === c);
+      const want = request.query?.course || (listedHas(mine) ? mine : listedHas(prefer) ? prefer : '');
       return response.status(200).json(dayFrom(date, results, want));
     }
     if (request.method !== 'POST') return fail(response, 405, 'GET か POST で呼び出してください。');
