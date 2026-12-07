@@ -243,13 +243,15 @@
     $('allBtn').hidden = !admin;
     if (!$('date').value) $('date').value = today();
     if (!$('month').value) $('month').value = today().slice(0, 7);
-    loadDay();
-    loadPay();
+    // 配送先を先に。日当の表はそのあとで（シートへの呼び出しを重ねない）
+    loadDay({ fromStart: true }).finally(() => loadPay());
   }
 
   function logout() {
     storage.set(TOKEN_KEY, null);
     storage.set(USER_KEY, null);
+    storage.set('enishi-day-cache', null);
+    storage.set('enishi-scroll', null);
     $('app').hidden = true;
     $('login').hidden = false;
   }
@@ -260,25 +262,67 @@
   let wantCourse = '';
   /** アカウントごとに、最後に選んだコースを端末に覚える（同じ日に別のコースが走っても、開くのは自分のコース）。 */
   const courseKey = () => `enishi-course:${JSON.parse(storage.get(USER_KEY) || '{}').name || ''}`;
-  async function loadDay() {
-    say('dayMsg', '読み込んでいます…');
+  /*
+   * 開くのを速く：前に見たその日のリスト（この端末・この人）を先にすぐ出し、裏でシートから読み直して差し替える。
+   * iPhone はしばらく裏に回したアプリを閉じてしまうので、戻ったときも前に見ていた位置から出す。
+   */
+  const DAY_CACHE = 'enishi-day-cache';
+  const SCROLL_KEY = 'enishi-scroll';
+  const userName = () => { try { return JSON.parse(storage.get(USER_KEY) || '{}').name || ''; } catch { return ''; } };
+  function saveDayCache(data) {
+    try { storage.set(DAY_CACHE, JSON.stringify({ user: userName(), at: Date.now(), data })); } catch {}
+  }
+  function cachedDay(date, course) {
     try {
-      const q = new URLSearchParams({ date: $('date').value, ...(wantCourse ? { course: wantCourse } : {}) });
-      let data = await api(`day?${q}`);
-      // コースを選んでいないときは、この端末で最後に選んだコースにその日のリストがあれば、そちらを開く
+      const c = JSON.parse(storage.get(DAY_CACHE) || 'null');
+      if (!c || c.user !== userName() || c.data?.date !== date) return null;
+      if (Date.now() - c.at > 24 * 3600e3) return null;
+      if (course && c.data.course !== course) return null;
+      return c.data;
+    } catch { return null; }
+  }
+  function saveScroll() {
+    if (!day) return;
+    storage.set(SCROLL_KEY, JSON.stringify({ y: Math.round(window.scrollY), date: day.date, course: day.course, at: Date.now() }));
+  }
+  function restoreScroll(data) {
+    try {
+      const s = JSON.parse(storage.get(SCROLL_KEY) || 'null');
+      storage.set(SCROLL_KEY, null);
+      if (s && s.date === data.date && s.course === data.course && Date.now() - s.at < 12 * 3600e3) window.scrollTo(0, s.y);
+    } catch {}
+  }
+  let dayLoads = 0;
+  async function loadDay({ fromStart = false } = {}) {
+    const ticket = ++dayLoads;
+    const date = $('date').value;
+    const early = cachedDay(date, wantCourse);
+    if (early) {
+      showDay(early, { keep: true });
+      if (fromStart) restoreScroll(early);
+      say('dayMsg', '最新の内容を確かめています…');
+    } else {
+      say('dayMsg', '読み込んでいます…');
+    }
+    try {
+      // コースを選んでいないときは、この端末で最後に選んだコースにその日のリストがあれば、サーバーがそちらを開く
       const mine = storage.get(courseKey());
-      if (!wantCourse && mine && mine !== data.course && (data.listed ?? []).includes(mine)) {
-        data = await api(`day?${new URLSearchParams({ date: $('date').value, course: mine })}`);
-      }
+      const q = new URLSearchParams({ date, ...(wantCourse ? { course: wantCourse } : mine ? { prefer: mine } : {}) });
+      const data = await api(`day?${q}`);
+      if (ticket !== dayLoads) return; // 途中で日付やコースを変えた
+      const y = window.scrollY;
       showDay(data);
-      say('dayMsg', '');
+      if (early) window.scrollTo(0, y); else if (fromStart) restoreScroll(data);
+      if ($('dayMsg').textContent === '最新の内容を確かめています…' || $('dayMsg').textContent === '読み込んでいます…') say('dayMsg', '');
     } catch (error) {
-      say('dayMsg', error.message, true);
+      if (ticket !== dayLoads) return;
+      say('dayMsg', early ? `前に見た内容を出しています（${error.message}）` : error.message, true);
     }
   }
 
-  function showDay(data) {
+  function showDay(data, { keep = false } = {}) {
     day = data;
+    if (!keep) saveDayCache(data);
     // コースの選び方：その日に読み込んだリストがあるコースには「（読み込み済み）」を付ける（同じ日に別のコースも走れる）
     const course = $('course');
     const listed = new Set(data.listed ?? []);
@@ -1273,8 +1317,10 @@
   resumeLogin();
   // しばらく閉じていたアプリを前に戻したときも延ばす（半日に1回まで）
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') saveScroll();
     if (document.visibilityState === 'visible' && Date.now() - lastResume > 12 * 3600e3) resumeLogin();
   });
+  window.addEventListener('pagehide', saveScroll);
 </script>
 </body>
 </html>

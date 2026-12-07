@@ -745,6 +745,11 @@ test('同じ日に別のコース：別の人が別のコースを読み込ん�
   assert.deepEqual(getA.data.stops.map((s) => s.id), a.data.stops.map((s) => s.id));
   const getB = await call(day, { token: yamada, method: 'GET', url: `/api/day?date=${date}&course=${encodeURIComponent('水曜コース')}` });
   assert.equal(getB.data.stops.length, 4);
+  // 端末で最後に選んだコース（prefer）は、その日にリストがあれば開く。無ければいつもどおり
+  const pref = await call(day, { token: suzuki, method: 'GET', url: `/api/day?date=${date}&prefer=${encodeURIComponent('水曜コース')}` });
+  assert.equal(pref.data.course, '水曜コース');
+  const noList = await call(day, { token: suzuki, method: 'GET', url: `/api/day?date=${date}&prefer=${encodeURIComponent('日曜コース')}` });
+  assert.equal(noList.data.course, 'コース表');
   // その日にほかのコースにだけリストがあれば、そのコースを開く
   await call(day, { token: suzuki, body: { action: 'save', date: '2026-11-27', course: '日曜コース', items: LIST_B } });
   assert.equal((await call(day, { token: yamada, method: 'GET', url: '/api/day?date=2026-11-27' })).data.course, '日曜コース');
