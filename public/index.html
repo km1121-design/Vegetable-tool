@@ -1098,9 +1098,12 @@
       const how = data.checked ? `✔ がある ${data.checked} 件を配ります` : '✔ が無いので全部を配ります';
       const warn = previewWarnings(data);
       const photoNote = fromPhoto ? '写真から読み取りました。読み間違いがあるかもしれないので、店名・住所・備考（キーボックスの番号など）を必ず確かめてください。' : '';
-      say('pdfMsg', `${data.total} 件を読み取りました。${how}。${photoNote}${warn.length ? warn.join(' ') : '内容を確かめて、下のボタンを押してください。'}`, warn.length > 0 || fromPhoto);
+      const past = data.pastNotes ? `備考の無い ${data.pastNotes} 件には、前に取り込んだときの備考を入れます。` : '';
+      say('pdfMsg', `${data.total} 件を読み取りました。${how}。${past}${photoNote}${warn.length ? warn.join(' ') : '内容を確かめて、下のボタンを押してください。'}`, warn.length > 0 || fromPhoto);
       // 写真のときは備考も出す（読み違いに気づけるように）
-      $('previewList').replaceChildren(...data.stops.map((s) => el('li', {}, el('span', { textContent: `${s.order}. ${s.run ? `[${s.run}] ` : ''}${s.name}` }), el('span', { className: 'muted', textContent: fromPhoto && s.note ? `${s.address} ／ ${s.note.replace(/\n/g, ' ')}` : s.address }))));
+      // 過去の備考を入れた店は、その備考も出す（「前回の備考」）
+      const noteOf = (s) => (s.notePast ? ` ／ 前回の備考：${s.note.replace(/\n/g, ' ')}` : fromPhoto && s.note ? ` ／ ${s.note.replace(/\n/g, ' ')}` : '');
+      $('previewList').replaceChildren(...data.stops.map((s) => el('li', {}, el('span', { textContent: `${s.order}. ${s.run ? `[${s.run}] ` : ''}${s.name}` }), el('span', { className: 'muted', textContent: `${s.address}${noteOf(s)}` }))));
       $('saveList').textContent = `この内容で ${$('date').value}（${$('course').value}）の配送先にする`;
       $('preview').hidden = false;
     }
@@ -1153,9 +1156,10 @@
       // 並び順の標準（前に入れ替えた順番）で並べ替えたときは知らせて、PDF の順番に戻せるようにする
       lastSaved = data.reordered ? { date: $('date').value, course, src: pdfItems } : null;
       $('pdfOrderBtn').hidden = !lastSaved;
+      const past = data.pastNotes ? `備考の無い ${data.pastNotes} 件に、前に取り込んだときの備考を入れました。` : '';
       say('pdfMsg', data.reordered
-        ? `保存しました。前に入れ替えた順番（${course}の標準）に合わせて、${data.reordered}件の順番を並べ替えました。PDF の順番のままがよければ、下のボタンを押してください。`
-        : '保存しました。');
+        ? `保存しました。${past}前に入れ替えた順番（${course}の標準）に合わせて、${data.reordered}件の順番を並べ替えました。PDF の順番のままがよければ、下のボタンを押してください。`
+        : `保存しました。${past}`);
       $('preview').hidden = true;
       $('pdf').value = '';
       pdfItems = null;

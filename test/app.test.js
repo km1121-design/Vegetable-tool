@@ -1217,3 +1217,37 @@ test('Workers の入口：/api/ は API へ、それ以外は静的ファイル�
   assert.equal((await worker.fetch(new Request('https://x.example/api/nope'), env, {})).status, 404);
   assert.equal(await (await worker.fetch(new Request('https://x.example/'), env, {})).text(), '<html>画面</html>');
 });
+
+test('備考の無い店には、過去に取り込んだときの備考を入れる（今回の備考があればそちら）', async () => {
+  const { tab } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const first = [
+    { name: '見本カフェ', address: '東京都見本1-1', note: 'キーボックス 見本\n10時まで' },
+    { name: '見本パン', address: '東京都見本2-2', note: '裏口' },
+    { name: '見本食堂', address: '東京都見本3-3', note: '' },
+  ];
+  await call(day, { token: yamada, body: { action: 'save', date: '2026-11-24', course: 'コース表', rows: first } });
+  // 次の取り込みは備考欄の無いリスト。見本パンだけは今回の備考がある
+  const next = [
+    { name: '見本カフェ', address: '東京都見本1-1' },
+    { name: '見本 パン', address: '東京都見本2-2', note: '表から' },
+    { name: '見本食堂', address: '東京都見本3-3' },
+    { name: '新しい店', address: '東京都見本4-4' },
+  ];
+  const pre = await call(day, { token: yamada, body: { action: 'preview', date: '2026-11-25', course: '水曜コース', rows: next } });
+  assert.equal(pre.data.pastNotes, 1);
+  assert.equal(pre.data.stops[0].note, 'キーボックス 見本\n10時まで');
+  assert.equal(pre.data.stops[0].notePast, true);
+  const saved = await call(day, { token: yamada, body: { action: 'save', date: '2026-11-25', course: '水曜コース', rows: next } });
+  assert.equal(saved.data.pastNotes, 1);
+  assert.deepEqual(saved.data.stops.map((s) => s.note), ['キーボックス 見本\n10時まで', '表から', '', '']);
+  assert.equal(saved.data.stops[0].lock, true, '入れた備考からも鍵の店とわかる');
+  const head = tab('配送').rows[0];
+  assert.ok(!head.includes('notePast'), 'シートには余計な列を足さない');
+  // 単体：いちばん新しい空でない備考
+  const { stops, filled } = dayDomain.fillPastNotes([{ name: 'A' }], [
+    { name: 'A', date: '2026-11-01', note: '古い' }, { name: 'A', date: '2026-11-20', note: '新しい' }, { name: 'A', date: '2026-11-22', note: '' },
+  ], route.placeKey);
+  assert.equal(filled, 1);
+  assert.equal(stops[0].note, '新しい');
+});

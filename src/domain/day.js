@@ -118,3 +118,26 @@ export function placeBook(stops, keyOf, limit = 500) {
   }
   return [...byKey.values()].slice(0, limit).map(({ name, address, note }) => ({ name, address, note }));
 }
+
+/**
+ * 備考の無い配送先に、過去に取り込んだリストの備考を入れる（同じ店＝keyOf が同じ。いちばん新しい、空でない備考）。
+ * 今回の PDF に備考があれば、そちらをそのまま使う。
+ * @returns {{ stops: object[], filled: number }}
+ */
+export function fillPastNotes(stops, past, keyOf) {
+  const latest = new Map();
+  const sorted = [...(past ?? [])].filter((s) => s?.name && String(s.note ?? '').trim()).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  for (const s of sorted) {
+    const key = keyOf(s.name);
+    if (key && !latest.has(key)) latest.set(key, String(s.note).trim());
+  }
+  let filled = 0;
+  const out = (stops ?? []).map((s) => {
+    if (String(s.note ?? '').trim()) return s;
+    const note = latest.get(keyOf(s.name));
+    if (!note) return s;
+    filled += 1;
+    return { ...s, note, notePast: true };
+  });
+  return { stops: out, filled };
+}
