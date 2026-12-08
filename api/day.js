@@ -26,7 +26,7 @@
 import { requireUser } from '../src/auth/users.js';
 import { runOps, read, upsert, replace } from '../src/storage/sheet.js';
 import { STOPS, NOTES, ORDERS, PAYS, COURSE_TAB, stopFromRow, stopToRow, noteFromRow, orderFromRow } from '../src/domain/tables.js';
-import { mergeLoaded, insertStop, removeStops, moveStopTo, placeBook, newStopId, applySavedOrder, orderKey } from '../src/domain/day.js';
+import { mergeLoaded, insertStop, removeStops, moveStopTo, placeBook, newStopId, applySavedOrder, orderKey, fillPastNotes } from '../src/domain/day.js';
 import {
   DEPARTURE, DEPARTURE_NAME, courseBook, isDate, jstNow,
   parseListItems, cleanRows, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
@@ -204,12 +204,14 @@ export default async function handler(request, response) {
         parsed = parseListItems(body.items);
       }
       if (parsed.error) return fail(response, 400, parsed.error);
-      const picked = pickStops(parsed.stops);
+      const chosen = pickStops(parsed.stops);
       if (action === 'preview') {
-        const result = { total: parsed.stops.length, checked: parsed.checked, stops: picked };
-        if (!isDate(body.date)) return response.status(200).json(result);
+        if (!isDate(body.date)) return response.status(200).json({ total: parsed.stops.length, checked: parsed.checked, stops: chosen });
         // 取り違えの確かめ：同じ PDF がその日のほかのコースにもう入っていないか、選んだコースに別のリストが入っていないか
-        const [stopsNow, , coursesNow] = await runOps(user.code, dayReads(body.date));
+        const [stopsNow, , coursesNow, everStops] = await runOps(user.code, [...dayReads(body.date), read(STOPS)]);
+        // 備考の無い店には、過去に取り込んだときの備考を入れて見せる
+        const { stops: picked, filled: pastNotes } = fillPastNotes(chosen, everStops.rows.map(stopFromRow), placeKey);
+        const result = { total: parsed.stops.length, checked: parsed.checked, stops: picked, pastNotes };
         const book = courseBook(coursesNow.rows);
         const course = book.has(body.course) ? body.course : book.forDate(body.date);
         const keys = new Set(picked.map((x) => placeKey(x.name)));
@@ -236,7 +238,9 @@ export default async function handler(request, response) {
       }
       const date = body.date;
       if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
-      const [stopsNow, , coursesNow, ordersNow] = await runOps(user.code, [...dayReads(date), read(ORDERS)]);
+      const [stopsNow, , coursesNow, ordersNow, everStops] = await runOps(user.code, [...dayReads(date), read(ORDERS), read(STOPS)]);
+      // 備考の無い店には、過去に取り込んだときの備考を入れる（今回の PDF に備考があればそちら）
+      const { stops: picked, filled: pastNotes } = fillPastNotes(chosen, everStops.rows.map(stopFromRow), placeKey);
       const book = courseBook(coursesNow.rows);
       const course = book.has(body.course) ? body.course : book.forDate(date);
       // 入れ替えるのは、その日のこのコースの分だけ（ほかのコースのリストはそのまま）
@@ -247,7 +251,7 @@ export default async function handler(request, response) {
       const reordered = ordered.filter((s, i) => s !== picked[i]).length;
       const next = mergeLoaded(old, ordered, { course });
       const results = await runOps(user.code, [replace(STOPS, { 日付: date, コース: course }, next.map((s) => stopToRow(s, date))), ...dayReads(date)]);
-      return response.status(200).json({ ...dayFrom(date, results, course), reordered });
+      return response.status(200).json({ ...dayFrom(date, results, course), reordered, pastNotes });
     }
 
     if (action === 'add') {
