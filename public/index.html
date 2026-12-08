@@ -704,15 +704,43 @@
       savePin(value);
       return;
     }
-    $('editorSave').disabled = true;
-    say('editorMsg', '保存しています…');
+    // 待たせない：枠はすぐ閉じて画面に先に出し、シートへの保存は裏で（失敗したら元に戻して知らせる）
+    const stop = editorStop;
+    const text = $('editorText').value.trim();
+    const before = new Map(day.stops.filter((t) => t.name === stop.name).map((t) => [t.id, [t.caution, t.cautionBy, t.cautionAt]]));
+    const me = (() => { try { return JSON.parse(storage.get(USER_KEY) || '{}').name || ''; } catch { return ''; } })();
+    const apply = (d) => {
+      d.stops.forEach((t) => { if (t.name === stop.name) { t.caution = text; t.cautionBy = text ? me : ''; t.cautionAt = text ? 'いま' : ''; } });
+    };
+    apply(day);
+    closeEditor();
+    const y = window.scrollY;
+    showDay(day, { keep: true });
+    window.scrollTo(0, y);
+    say('dayMsg', `「${stop.name}」の注意点を保存しています…`);
+    const shown = day;
     try {
-      const data = await api('day', { method: 'POST', body: { action: 'note', date: day.date, name: editorStop.name, text: $('editorText').value } });
-      closeEditor();
-      showDay(data);
+      const data = await api('day', { method: 'POST', body: { action: 'note', date: shown.date, course: shown.course, name: stop.name, text } });
+      const y2 = window.scrollY;
+      if (day === shown) showDay(data);
+      else { apply(day); showDay(day, { keep: true }); } // 待っている間にほかの操作で画面が変わった：注意点だけ重ねる
+      window.scrollTo(0, y2);
+      say('dayMsg', `「${stop.name}」の注意点を保存しました。`);
     } catch (error) {
-      $('editorSave').disabled = false;
-      say('editorMsg', error.message, true);
+      if (day.date === shown.date) {
+        day.stops.forEach((t) => { const old = before.get(t.id); if (old) [t.caution, t.cautionBy, t.cautionAt] = old; });
+        const y3 = window.scrollY;
+        showDay(day, { keep: true });
+        window.scrollTo(0, y3);
+      }
+      say('dayMsg', `「${stop.name}」の注意点を保存できませんでした（${error.message}）。`, true);
+      // 書いた文は消さずに、枠をもう一度開く（もう一度「保存」を押せる）
+      const again = day.stops.find((t) => t.id === stop.id);
+      if (again && $('editor').hidden) {
+        editNote(again);
+        $('editorText').value = text;
+        say('editorMsg', `保存できませんでした（${error.message}）。電波のよいところで、もう一度「保存」を押してください。`, true);
+      }
     }
   };
 
