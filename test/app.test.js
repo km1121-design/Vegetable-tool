@@ -1251,3 +1251,26 @@ test('備考の無い店には、過去に取り込んだときの備考を入�
   assert.equal(filled, 1);
   assert.equal(stops[0].note, '新しい');
 });
+
+test('後から届いた完了（送り待ち）は、押した時刻で記録する（今日の3時間前まで）', async () => {
+  loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const { date, time } = route.jstNow();
+  const rows = [{ name: '見本A', address: '東京都見本1' }, { name: '見本B', address: '東京都見本2' }, { name: '見本C', address: '東京都見本3' }];
+  const saved = await call(day, { token: yamada, body: { action: 'save', date, course: 'コース表', rows } });
+  const [a, b, c] = saved.data.stops.map((s) => s.id);
+  const min = (hm) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3));
+  const hm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const now = min(time);
+  if (now >= 10) {
+    const r1 = await call(day, { token: yamada, body: { action: 'doneMany', date, ids: [a], at: hm(now - 10) } });
+    assert.equal(r1.data.stops.find((s) => s.id === a).doneAt, hm(now - 10));
+  }
+  // 未来・古すぎる・形が違う時刻は使わない（今の時刻）
+  const r2 = await call(day, { token: yamada, body: { action: 'doneMany', date, ids: [b], at: '99:99' } });
+  assert.ok([time, hm(now + 1)].includes(r2.data.stops.find((s) => s.id === b).doneAt));
+  if (now >= 200) {
+    const r3 = await call(day, { token: yamada, body: { action: 'doneMany', date, ids: [c], at: hm(now - 200) } });
+    assert.notEqual(r3.data.stops.find((s) => s.id === c).doneAt, hm(now - 200));
+  }
+});
