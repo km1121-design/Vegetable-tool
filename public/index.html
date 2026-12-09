@@ -221,7 +221,7 @@
   const el = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
   const say = (id, text, bad = false) => { $(id).className = bad ? 'msg bad' : 'msg'; $(id).textContent = text; };
 
-  async function api(path, { method = 'GET', body } = {}) {
+  async function api(path, { method = 'GET', body, keepalive = false } = {}) {
     // 配送リストは「日付＋コース」ごと。開いているコースの操作として送る
     if (path === 'day' && body && !body.course && day?.course) body = { ...body, course: day.course };
     const token = storage.get(TOKEN_KEY);
@@ -229,10 +229,13 @@
       method,
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: body ? JSON.stringify(body) : undefined,
+      // LINE を開いてアプリが裏に回っても、送り切るように
+      keepalive,
     });
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401 && path !== 'login') { logout(); throw new Error(data.error || 'もう一度ログインしてください。'); }
-    if (!res.ok) throw new Error(data.error || '通信に失敗しました。');
+    const fail = (message) => Object.assign(new Error(message), { status: res.status });
+    if (res.status === 401 && path !== 'login') { logout(); throw fail(data.error || 'もう一度ログインしてください。'); }
+    if (!res.ok) throw fail(data.error || '通信に失敗しました。');
     return data;
   }
 
@@ -244,7 +247,9 @@
     if (!$('date').value) $('date').value = today();
     if (!$('month').value) $('month').value = today().slice(0, 7);
     // 配送先を先に。日当の表はそのあとで（シートへの呼び出しを重ねない）
-    loadDay({ fromStart: true }).finally(() => loadPay());
+    // 前に送れなかった完了があれば、読み込んだあとに送り直す
+    markWaiting();
+    loadDay({ fromStart: true }).finally(() => { flushOutbox(); loadPay(); });
   }
 
   function logout() {
@@ -304,12 +309,18 @@
     } else {
       say('dayMsg', '読み込んでいます…');
     }
+    const writesAtStart = dayWrites;
     try {
       // コースを選んでいないときは、この端末で最後に選んだコースにその日のリストがあれば、サーバーがそちらを開く
       const mine = storage.get(courseKey());
       const q = new URLSearchParams({ date, ...(wantCourse ? { course: wantCourse } : mine ? { prefer: mine } : {}) });
       const data = await api(`day?${q}`);
       if (ticket !== dayLoads) return; // 途中で日付やコースを変えた
+      // 読んでいる間に完了などを送った：この読み込みは古いので使わない（送った分の返事が新しい画面を持ってくる）
+      if (dayWrites !== writesAtStart || (pendingDone.size && data.stops.some((s) => pendingDone.has(s.id)))) {
+        if ($('dayMsg').textContent === '最新の内容を確かめています…' || $('dayMsg').textContent === '読み込んでいます…') say('dayMsg', '');
+        return;
+      }
       const y = window.scrollY;
       showDay(data);
       if (early) window.scrollTo(0, y); else if (fromStart) restoreScroll(data);
@@ -816,18 +827,18 @@
   /** まとめて完了を戻す。 */
   async function undoMany(ids) {
     if (!ids.length || !confirm(`${ids.length}件の完了を取り消しますか？`)) return;
-    ids.forEach((id) => { pendingDone.add(id); picked.delete(id); });
+    ids.forEach((id) => picked.delete(id));
     showUndo([]);
-    showDay(day);
+    const sending = sendDone({ ids, done: false });
+    showDay(day, { keep: true });
     try {
-      const data = await api('day', { method: 'POST', body: { action: 'doneMany', date: day.date, ids, done: false } });
-      ids.forEach((id) => pendingDone.delete(id));
+      const data = await sending;
+      if (!data) return;
       noteEnd(data);
       showDay(data);
       say('dayMsg', `${ids.length - (data.missing || 0)}件の完了を取り消しました。LINE で送った報告は、LINE のほうで取り消してください。`);
     } catch (error) {
-      ids.forEach((id) => pendingDone.delete(id));
-      showDay(day);
+      showDay(day, { keep: true });
       say('dayMsg', `${error.message}（取り消しは記録されていません。もう一度押してください）`, true);
     }
   }
@@ -841,6 +852,78 @@
   }
   /** 完了を押して、記録が終わるのを待っている配送先の ID。 */
   const pendingDone = new Set();
+
+  /*
+   * 完了の送り出し：
+   *   - 押した順に1つずつ送る（返事が前後して、完了したのに未完に戻って見えることが無いように）
+   *   - 送る前に端末に書いておき（送り待ち）、届いたら消す。LINE を開いてアプリが閉じられても、
+   *     次に開いたとき・電波が戻ったときに、押した時刻のまま送り直す
+   */
+  const OUTBOX = 'enishi-outbox';
+  const nowHM = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16);
+  const readOutbox = () => { try { return JSON.parse(storage.get(OUTBOX) || '[]').filter((o) => o.user === userName()); } catch { return []; } };
+  const writeOutbox = (list) => storage.set(OUTBOX, list.length ? JSON.stringify(list) : null);
+  let doneChain = Promise.resolve();
+  let dayWrites = 0;
+  function pushDone(entry) {
+    dayWrites += 1;
+    entry.ids.forEach((id) => pendingDone.add(id));
+    const run = doneChain.then(async () => {
+      try {
+        const data = await api('day', { method: 'POST', keepalive: true, body: { action: 'doneMany', date: entry.date, course: entry.course, ids: entry.ids, done: entry.done, lockedIds: entry.lockedIds, at: entry.at } });
+        writeOutbox(readOutbox().filter((o) => o.k !== entry.k));
+        return data;
+      } catch (error) {
+        // 電波など（返事が無い）なら送り待ちに残す。サーバーが断ったときは消す
+        if (error.status) writeOutbox(readOutbox().filter((o) => o.k !== entry.k));
+        else error.queued = true;
+        throw error;
+      } finally {
+        entry.ids.forEach((id) => pendingDone.delete(id));
+      }
+    });
+    doneChain = run.catch(() => {});
+    return run;
+  }
+  /** 完了・取り消しを送る。いま開いている日のものなら、返ってきた画面を返す（別の日なら null）。 */
+  async function sendDone({ ids, done, lockedIds = [] }) {
+    const entry = { k: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, user: userName(), date: day.date, course: day.course, ids, done, lockedIds, at: nowHM() };
+    writeOutbox([...readOutbox(), entry]);
+    try {
+      const data = await pushDone(entry);
+      return day && data.date === day.date && data.course === day.course ? data : null;
+    } catch (error) {
+      if (error.queued) {
+        // 送り待ちに残っている：画面では「記録しています…」のまま
+        entry.ids.forEach((id) => pendingDone.add(id));
+        say('dayMsg', `電波が弱く、完了をまだ送れていません。電波が戻ると、押した時刻（${entry.at}）のまま自動で送ります。`, true);
+        return null;
+      }
+      throw error;
+    }
+  }
+  /** 送り待ちの完了を送り直す（開いたとき・前に戻ったとき・電波が戻ったとき）。 */
+  let flushing = false;
+  async function flushOutbox() {
+    if (flushing) return;
+    const waiting = readOutbox();
+    if (!waiting.length) return;
+    flushing = true;
+    let last = null;
+    for (const entry of waiting) {
+      try { last = await pushDone(entry); } catch (error) { if (error.queued) { entry.ids.forEach((id) => pendingDone.add(id)); break; } }
+    }
+    flushing = false;
+    if (last && day && last.date === day.date && last.course === day.course) {
+      showDay(last);
+      noteEnd(last);
+      say('dayMsg', '送れていなかった完了を記録しました。');
+    } else if (day) showDay(day, { keep: true });
+  }
+  /** まだ送れていない完了（前に開いたときの分も）を、画面では「記録しています…」にする。 */
+  function markWaiting() {
+    readOutbox().forEach((o) => o.ids.forEach((id) => pendingDone.add(id)));
+  }
   /**
    * 出発のボタンの組。便の無いコースは1つ（「出発します（32件）」）、
    * 1便・2便のあるコースは、その日のリストに出てくる便ごと（「1便出発します（7件）」）。
@@ -1030,15 +1113,11 @@
     }
     button.disabled = true;
     const marking = !stop.doneAt;
-    if (marking) pendingDone.add(stop.id);
     try {
-      const data = await api('day', { method: 'POST', body: { action: 'done', date: day.date, id: stop.id, done: marking, locked: marking && stop.lock && lockChecked.has(stop.id) } });
-      pendingDone.delete(stop.id);
+      const data = await sendDone({ ids: [stop.id], done: marking, lockedIds: marking && stop.lock && lockChecked.has(stop.id) ? [stop.id] : [] });
       lockChecked.delete(stop.id);
-      showDay(data);
-      noteEnd(data);
+      if (data) { showDay(data); noteEnd(data); }
     } catch (error) {
-      pendingDone.delete(stop.id);
       button.disabled = false;
       button.removeAttribute('aria-disabled');
       button.style.pointerEvents = '';
@@ -1246,20 +1325,21 @@
     // 文面は押したその時に作る。LINE を開く（リンクの既定の動き）のは止めない
     $('bulkDone').href = lineUrl(doneLines(list).join('\n'));
     const ids = list.map((s) => s.id);
-    ids.forEach((id) => { pendingDone.add(id); picked.delete(id); });
+    ids.forEach((id) => picked.delete(id));
+    const sending = sendDone({ ids, done: true, lockedIds, later: true });
     // 画面の描き直しは、LINE を開いたあと（いま描き直すとリンクの文面が消えてしまう）
     await new Promise((resolve) => setTimeout(resolve, 0));
-    showDay(day);
+    showDay(day, { keep: true });
     try {
-      const data = await api('day', { method: 'POST', body: { action: 'doneMany', date: day.date, ids, lockedIds } });
-      ids.forEach((id) => { pendingDone.delete(id); lockChecked.delete(id); });
+      const data = await sending;
+      ids.forEach((id) => lockChecked.delete(id));
+      if (!data) return;
       showDay(data);
       noteEnd(data);
       showUndo(ids.filter((id) => data.stops.some((st) => st.id === id && st.doneAt)));
       if (data.missing) say('dayMsg', `${data.missing}件は見つからず、完了にできませんでした。画面を読み込み直して確かめてください。`, true);
     } catch (error) {
-      ids.forEach((id) => pendingDone.delete(id));
-      showDay(day);
+      showDay(day, { keep: true });
       say('dayMsg', `${error.message}（選んだ ${ids.length}件の完了は記録されていません。もう一度選んで押してください）`, true);
     }
   };
@@ -1358,9 +1438,11 @@
   // しばらく閉じていたアプリを前に戻したときも延ばす（半日に1回まで）
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') saveScroll();
+    if (document.visibilityState === 'visible') flushOutbox();
     if (document.visibilityState === 'visible' && Date.now() - lastResume > 12 * 3600e3) resumeLogin();
   });
   window.addEventListener('pagehide', saveScroll);
+  window.addEventListener('online', () => flushOutbox());
 </script>
 </body>
 </html>

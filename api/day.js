@@ -121,6 +121,16 @@ function listedCourses(all, date, book) {
 }
 
 /** 開くコース：指定があればそれ。無ければ曜日のコース（その日にリストが無く、ほかのコースにだけあるならそのコース）。 */
+/** 画面が押した時刻（HH:MM）。今日の、今から3時間前までなら使い、それ以外は今の時刻。 */
+function pressedTime(at, date) {
+  const now = jstNow();
+  const m = /^(\d{2}):(\d{2})$/.exec(String(at ?? ''));
+  if (!m || date !== now.date) return now.time;
+  const toMin = (hm) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
+  const diff = toMin(now.time) - (Number(m[1]) * 60 + Number(m[2]));
+  return diff >= 0 && diff <= 180 && Number(m[1]) < 24 && Number(m[2]) < 60 ? String(at) : now.time;
+}
+
 function pickCourse(all, want, date, book) {
   const listed = listedCourses(all, date, book);
   if (book.has(want) || listed.includes(want)) return want;
@@ -295,7 +305,8 @@ export default async function handler(request, response) {
       const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(String))];
       if (!ids.length || ids.length > 50 || !ids.every((id) => ID_RE.test(id))) return fail(response, 400, '配送先の選び方が正しくありません。');
       const done = body.done !== false;
-      const time = jstNow().time;
+      // 電波が無くて後から届いたとき（画面の送り待ち）は、押した時刻を使う（その日の、3時間前までのものだけ）
+      const time = pressedTime(body.at, date);
       const lockedIds = new Set((Array.isArray(body.lockedIds) ? body.lockedIds : []).map(String));
       const rows = ids.map((id) => ({ 配送ID: id, 完了時刻: done ? time : '', 完了者: done ? user.name : '', 施錠確認: done && lockedIds.has(id) ? time : '' }));
       const results = await runOps(user.code, [upsert(STOPS, rows, { where: { 日付: date }, onlyExisting: true }), ...dayReads(date)]);
