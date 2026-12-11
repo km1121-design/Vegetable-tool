@@ -346,13 +346,16 @@
     course.value = data.course;
     wantCourse = data.course;
     $('departure').textContent = `出発地点：${data.departure}`;
-    const done = data.stops.filter((s) => s.doneAt).length;
+    const done = data.stops.filter((s) => (pendingDone.has(s.id) ? pendingDone.get(s.id).done : s.doneAt)).length;
     $('progress').textContent = data.stops.length ? `完了 ${done} / ${data.stops.length} 件` : '';
     if (!data.stops.length) say('dayMsg', 'この日の配送先はまだありません。下の「配送リストを読み込む」から PDF を選んでください。');
 
     renderBack(data);
 
-    $('stops').replaceChildren(...data.stops.map((s) => {
+    $('stops').replaceChildren(...data.stops.map((s0) => {
+      // 送っている途中の完了は、押した時刻で先に完了として出す（取り消しなら未完了として出す）
+      const p = pendingDone.get(s0.id);
+      const s = p ? { ...s0, doneAt: p.done ? (s0.doneAt || p.at) : '', sending: true } : s0;
       const head = el('div', { className: 'head' }, el('span', { className: 'no', textContent: s.no }), el('span', { className: 'name', textContent: s.name }));
       if (s.run) head.append(el('span', { className: 'tag', textContent: s.run }));
       if (s.added) head.append(el('span', { className: 'tag', textContent: '追加' }));
@@ -376,7 +379,7 @@
       // 完了した店はたたむ（1行だけ）。押すとひらく
       if (s.doneAt) {
         const open = openDone.has(s.id);
-        const fold = el('button', { type: 'button', className: 'plain fold', textContent: open ? `完了 ${s.doneAt} ・ たたむ ▴` : `✓ 完了 ${s.doneAt} ・ ひらく ▾` });
+        const fold = el('button', { type: 'button', className: 'plain fold', textContent: `${open ? '' : '✓ '}完了 ${s.doneAt}${s.sending ? '（送信中）' : ''} ・ ${open ? 'たたむ ▴' : 'ひらく ▾'}` });
         fold.setAttribute('aria-expanded', String(open));
         fold.onclick = () => { if (open) openDone.delete(s.id); else openDone.add(s.id); showDay(day); };
         box.append(fold);
@@ -460,10 +463,10 @@
         box.append(lockBox);
       }
       // 未完了は「完了 → LINE」（押すと記録して、LINE に「店名　3/8」を入れて開く）。完了済みは取り消し
-      const doneBtn = s.doneAt
-        ? el('button', { className: 'sub', textContent: `完了 ${s.doneAt}（戻す）` })
-        : pendingDone.has(s.id)
-          ? el('button', { className: 'sub', disabled: true, textContent: '記録しています…' })
+      const doneBtn = pendingDone.has(s.id)
+        ? el('button', { className: 'sub', disabled: true, textContent: '送信中…' })
+        : s.doneAt
+          ? el('button', { className: 'sub', textContent: `完了 ${s.doneAt}（戻す）` })
           : el('a', { className: 'btn good', href: lineUrl(doneReport(s)), target: '_blank', rel: 'noopener', textContent: '完了 → LINE' });
       const needsLock = () => doneBtn.tagName === 'A' && s.lock && !lockChecked.has(s.id);
       function setDoneGate() {
@@ -856,7 +859,7 @@
     return list.filter((s) => runOf(s) === runOf(stop));
   }
   /** 完了を押して、記録が終わるのを待っている配送先の ID。 */
-  const pendingDone = new Set();
+  const pendingDone = new Map();
 
   /*
    * 完了の送り出し：
@@ -874,7 +877,7 @@
   const inFlight = new Map();
   function pushDone(entry) {
     dayWrites += 1;
-    entry.ids.forEach((id) => pendingDone.add(id));
+    entry.ids.forEach((id) => pendingDone.set(id, entry));
     const run = doneChain.then(async () => {
       const ctrl = new AbortController();
       inFlight.set(entry.k, { ctrl, at: Date.now() });
@@ -904,8 +907,8 @@
       return day && data.date === day.date && data.course === day.course ? data : null;
     } catch (error) {
       if (error.queued) {
-        // 送り待ちに残っている：画面では「記録しています…」のまま
-        entry.ids.forEach((id) => pendingDone.add(id));
+        // 送り待ちに残っている：画面では押した時刻で完了（送信中）のまま
+        entry.ids.forEach((id) => pendingDone.set(id, entry));
         say('dayMsg', `電波が弱く、完了をまだ送れていません。電波が戻ると、押した時刻（${entry.at}）のまま自動で送ります。`, true);
         retryLater();
         return null;
@@ -932,7 +935,7 @@
     flushing = true;
     let last = null;
     for (const entry of waiting) {
-      try { last = await pushDone(entry); } catch (error) { if (error.queued) { entry.ids.forEach((id) => pendingDone.add(id)); break; } }
+      try { last = await pushDone(entry); } catch (error) { if (error.queued) { entry.ids.forEach((id) => pendingDone.set(id, entry)); break; } }
     }
     flushing = false;
     if (readOutbox().length) retryLater(); else retryWait = 5000;
@@ -942,9 +945,9 @@
       say('dayMsg', '送れていなかった完了を記録しました。');
     } else if (day) showDay(day, { keep: true });
   }
-  /** まだ送れていない完了（前に開いたときの分も）を、画面では「記録しています…」にする。 */
+  /** まだ送れていない完了（前に開いたときの分も）を、画面では完了（送信中）として出す。 */
   function markWaiting() {
-    readOutbox().forEach((o) => o.ids.forEach((id) => pendingDone.add(id)));
+    readOutbox().forEach((o) => o.ids.forEach((id) => pendingDone.set(id, o)));
   }
   /**
    * 出発のボタンの組。便の無いコースは1つ（「出発します（32件）」）、
@@ -1130,13 +1133,14 @@
       // LINE を開く（リンクの既定の動き）のは止めずに、見た目だけ押せない状態にする
       button.setAttribute('aria-disabled', 'true');
       button.style.pointerEvents = 'none';
-      button.className = 'btn';
-      button.textContent = '記録しています…';
     }
     button.disabled = true;
     const marking = !stop.doneAt;
     try {
-      const data = await sendDone({ ids: [stop.id], done: marking, lockedIds: marking && stop.lock && lockChecked.has(stop.id) ? [stop.id] : [] });
+      const sending = sendDone({ ids: [stop.id], done: marking, lockedIds: marking && stop.lock && lockChecked.has(stop.id) ? [stop.id] : [] });
+      // 返事を待たずに、押した時刻で完了として出す（描き直しは LINE を開いたあと）
+      setTimeout(() => { if (day) showDay(day, { keep: true }); }, 0);
+      const data = await sending;
       lockChecked.delete(stop.id);
       if (data) { showDay(data); noteEnd(data); }
     } catch (error) {
@@ -1144,6 +1148,7 @@
       button.removeAttribute('aria-disabled');
       button.style.pointerEvents = '';
       if (button.tagName === 'A') { button.className = 'btn good'; button.textContent = '完了 → LINE'; }
+      if (day) showDay(day, { keep: true });
       say('dayMsg', `${error.message}（「${stop.name}」の完了は記録されていません。もう一度押してください）`, true);
     }
   }
