@@ -1314,3 +1314,43 @@ test('完了などはシートを1回だけ呼ぶ（コードの確かめは読�
   assert.equal((await call(photo, { token, method: 'GET', url: '/api/photo?id=abcdefghijk' })).status, 401);
   assert.equal((await call(nittou, { token, body: { kind: 'start', date } })).status, 401);
 });
+
+test('1便・2便が別々のリスト：便を選んで取り込むと、その便だけ置き換わり、ほかの便と完了は残る。ルート一括は便ごと', async () => {
+  const { tab } = loadAppsScript(USERS);
+  const token = await signIn('1111');
+  const date = '2026-12-14';
+  const course = 'コース表';
+  const save = (items, run) => call(day, { token, body: { action: 'save', date, course, run, items } });
+  const one = await save(LIST_A, '1便');
+  assert.equal(one.status, 200);
+  assert.equal(one.data.run, '1便');
+  assert.ok(one.data.stops.every((s) => s.run === '1便'));
+  const n1 = one.data.stops.length;
+  // 2便を後から取り込んでも、1便は消えない。1便→2便の順に並ぶ
+  const two = await save(LIST_B, '2便');
+  assert.equal(two.status, 200);
+  assert.equal(two.data.stops.length, n1 + 4);
+  assert.deepEqual([...new Set(two.data.stops.map((s) => s.run))], ['1便', '2便']);
+  assert.deepEqual(two.data.stops.map((s) => s.no), two.data.stops.map((_, i) => i + 1));
+  // 1便の1件目を完了にしてから、1便を取り込み直しても、2便と完了はそのまま
+  const first = two.data.stops[0];
+  await call(day, { token, body: { action: 'doneMany', date, ids: [first.id] } });
+  const again = await save(LIST_A, '1便');
+  assert.equal(again.data.stops.length, n1 + 4);
+  assert.ok(again.data.stops.find((s) => s.name === first.name && s.run === '1便').doneAt, '完了は残る');
+  assert.equal(again.data.stops.filter((s) => s.run === '2便').length, 4);
+  assert.equal(tab('配送').rows.length, 1 + n1 + 4, '行が増えない');
+  // 取り込む前の確かめも、その便の分だけを比べる
+  const pre = await call(day, { token, body: { action: 'preview', date, course, run: '2便', items: LIST_B } });
+  assert.equal(pre.data.current.count, 4);
+  // ルート一括：便ごとに、まだ完了していない店（番号つき）
+  const groups = again.data.runRoutes;
+  assert.deepEqual(groups.map((g) => g.run), ['1便', '2便']);
+  assert.equal(groups[0].count, n1 - 1, '完了した店は外す');
+  assert.equal(groups[0].links[0].fromNo, 2);
+  assert.equal(groups[1].links[0].fromNo, n1 + 1);
+  assert.match(groups[1].links[0].url, /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=/, '今いる場所から（origin なし）');
+  // 便を選ばずに取り込むと、今までどおりコース全部を置き換える
+  const all = await save(LIST_B, '');
+  assert.equal(all.data.stops.filter((s) => !s.doneAt).length, 4);
+});
