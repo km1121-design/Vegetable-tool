@@ -195,7 +195,11 @@ export default async function handler(request, response) {
       // それも無ければ、この端末で最後に選んだコース（prefer）にその日のリストがあれば、そちらを開く（画面からの2回目の呼び出しを省く）
       const prefer = String(request.query?.prefer ?? '');
       const listedHas = (c) => c && results[0].rows.some((r) => r['コース'] === c);
-      const want = request.query?.course || (listedHas(mine) ? mine : listedHas(prefer) ? prefer : '');
+      // その日にまだリストが1つも無いときは、自分が出発を押したコース、なければこの端末で最後に選んだコースを開く（曜日の決まりより優先）
+      const book = courseBook(results[2].rows);
+      const noList = !results[0].rows.length;
+      const known = (c) => (noList && book.has(c) ? c : '');
+      const want = request.query?.course || (listedHas(mine) ? mine : listedHas(prefer) ? prefer : known(mine) || known(prefer));
       return response.status(200).json(dayFrom(date, results, want));
     }
     if (request.method !== 'POST') return fail(response, 405, 'GET か POST で呼び出してください。');

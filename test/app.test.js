@@ -750,6 +750,12 @@ test('同じ日に別のコース：別の人が別のコースを読み込ん�
   assert.equal(pref.data.course, '水曜コース');
   const noList = await call(day, { token: suzuki, method: 'GET', url: `/api/day?date=${date}&prefer=${encodeURIComponent('日曜コース')}` });
   assert.equal(noList.data.course, 'コース表');
+  // その日にまだリストが1つも無い日は、端末で最後に選んだコースを開く（曜日の決まりより優先。一覧に無いコースは使わない）
+  const empty = await call(day, { token: suzuki, method: 'GET', url: `/api/day?date=2026-12-01&prefer=${encodeURIComponent('日曜コース')}` });
+  assert.equal(empty.data.course, '日曜コース');
+  assert.deepEqual(empty.data.stops, []);
+  const unknown = await call(day, { token: suzuki, method: 'GET', url: `/api/day?date=2026-12-01&prefer=${encodeURIComponent('無いコース')}` });
+  assert.equal(unknown.data.course, 'コース表');
   // その日にほかのコースにだけリストがあれば、そのコースを開く
   await call(day, { token: suzuki, body: { action: 'save', date: '2026-11-27', course: '日曜コース', items: LIST_B } });
   assert.equal((await call(day, { token: yamada, method: 'GET', url: '/api/day?date=2026-11-27' })).data.course, '日曜コース');
