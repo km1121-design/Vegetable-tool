@@ -196,3 +196,38 @@ test('注意点は保存を待たずに出て、シートにも残る（開き�
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('1便・2便を別々の PDF で取り込める。ルート一括は便ごとに出る', async () => {
+  const { ctx, page, errors } = await open('2030-01-14');
+  let rows = [];
+  await ctx.route('https://cdn.jsdelivr.net/**', (r) => {
+    const cell = (center, y, s) => ({ str: s, width: s.length * 4.5, transform: [1, 0, 0, 1, center - (s.length * 4.5) / 2, 800 - y] });
+    const items = [cell(188, 62, '会社名'), cell(304, 62, '住所'), cell(472, 62, '備考'),
+      ...rows.flatMap(([name, addr], i) => [cell(188, 80 + i * 20, name), cell(304, 80 + i * 20, addr)])];
+    const body = `window.pdfjsLib = { GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.resolve({ numPages: 1,
+      getPage: async () => ({ getViewport: () => ({ height: 800 }), getTextContent: async () => ({ items: window.__items }) }) }) }) };`;
+    return r.fulfill({ status: 200, contentType: 'text/javascript', body: `window.__items = ${JSON.stringify(items)};${body}` });
+  });
+  const importAs = async (run, list) => {
+    rows = list;
+    // 2回目は部品を読み直さないので、見本の文字だけ差し替える
+    const cell = (center, y, s) => ({ str: s, width: s.length * 4.5, transform: [1, 0, 0, 1, center - (s.length * 4.5) / 2, 800 - y] });
+    await page.evaluate((items) => { window.__items = items; }, [cell(188, 62, '会社名'), cell(304, 62, '住所'), cell(472, 62, '備考'),
+      ...list.flatMap(([name, addr], i) => [cell(188, 80 + i * 20, name), cell(304, 80 + i * 20, addr)])]);
+    await page.selectOption('#importRun', run);
+    await page.setInputFiles('#pdf', { name: `${run}.pdf`, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 見本') });
+    await page.waitForSelector('#preview:not([hidden])');
+    assert.match(await page.textContent('#saveList'), new RegExp(`の${run}）`));
+    await page.click('#saveList');
+    await page.waitForFunction(() => document.querySelector('#pdfMsg')?.textContent.includes('として保存しました'));
+  };
+  await importAs('1便', [['一の店', '東京都見本区1-1'], ['二の店', '東京都見本区1-2']]);
+  await importAs('2便', [['三の店', '東京都見本区2-1'], ['四の店', '東京都見本区2-2']]);
+  const names = await page.locator('.stop .name').allTextContents();
+  assert.deepEqual(names, ['一の店', '二の店', '三の店', '四の店'], '2便を取り込んでも1便は残る');
+  const routes = await page.locator('#routes a').allTextContents();
+  assert.deepEqual(routes, ['🗺 1便の残り 1〜2番（2件）', '🗺 2便の残り 3〜4番（2件）']);
+  assert.match(await page.getAttribute('#routes a >> nth=0', 'href'), /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});

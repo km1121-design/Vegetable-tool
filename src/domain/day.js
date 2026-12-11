@@ -28,6 +28,24 @@ export function mergeLoaded(old, picked, { course, newId = newStopId } = {}) {
   return renumber(next);
 }
 
+/** 便の並び（1便→2便→…、便の無い配送先は最後）。 */
+const runRank = (run) => (/^(\d+)便$/.test(run ?? '') ? Number(/^(\d+)/.exec(run)[1]) : Infinity);
+
+/**
+ * 1便・2便を別々の配送リストで取り込むとき：その便（run）の分だけを読み込んだ内容に置き換え、ほかの便はそのまま残す。
+ * 置き換える便の中では mergeLoaded と同じく、完了にした分は完了のまま、手で足した分は残す。
+ * 並びは便の順（1便→2便→…。便の無い配送先は最後）。便の中の順番は今のまま。
+ */
+export function mergeRun(old, picked, run, { course, newId = newStopId } = {}) {
+  const list = [...(old ?? [])].sort((a, b) => a.order - b.order);
+  const mine = list.filter((s) => (s.run ?? '') === run);
+  const others = list.filter((s) => (s.run ?? '') !== run);
+  const replaced = mergeLoaded(mine, (picked ?? []).map((s) => ({ ...s, run })), { course, newId }).map((s) => ({ ...s, run: s.run || run }));
+  const all = [...others, ...replaced];
+  const runs = [...new Set(all.map((s) => s.run ?? ''))].sort((a, b) => runRank(a) - runRank(b));
+  return renumber(runs.flatMap((r) => all.filter((s) => (s.run ?? '') === r)));
+}
+
 /**
  * 1件足す。after 番目の次に入れる（0 なら先頭、空なら最後）。同じ ID がもうあれば何もしない（送り直し対策）。
  * 返り値 null は「変更なし」。

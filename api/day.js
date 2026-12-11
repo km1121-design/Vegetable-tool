@@ -26,7 +26,7 @@
 import { requireUser } from '../src/auth/users.js';
 import { runOps, read, upsert, replace } from '../src/storage/sheet.js';
 import { STOPS, NOTES, ORDERS, PAYS, COURSE_TAB, stopFromRow, stopToRow, noteFromRow, orderFromRow } from '../src/domain/tables.js';
-import { mergeLoaded, insertStop, removeStops, moveStopTo, placeBook, newStopId, applySavedOrder, orderKey, fillPastNotes } from '../src/domain/day.js';
+import { mergeLoaded, mergeRun, insertStop, removeStops, moveStopTo, placeBook, newStopId, applySavedOrder, orderKey, fillPastNotes } from '../src/domain/day.js';
 import {
   DEPARTURE, DEPARTURE_NAME, courseBook, isDate, jstNow,
   parseListItems, cleanRows, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
@@ -55,6 +55,11 @@ function withLinks(date, stops, notes) {
     routes: routeLinks(list.map(goalOf)),
     // 途中からは、今いる場所から残りの配送先を順にまわる道案内
     restRoutes: left.length && left.length < list.length ? routeLinks(left.map(goalOf), { from: '' }) : [],
+    // ルート一括：まだ完了していない配送先を、便ごとに今いる場所から順にまわる道案内（10 件ずつ。番号は配送先の番号）
+    runRoutes: [...new Set(left.map((s) => s.run ?? ''))].map((run) => {
+      const items = left.filter((s) => (s.run ?? '') === run);
+      return { run, count: items.length, links: routeLinks(items.map(goalOf), { from: '' }).map((r) => ({ fromNo: items[r.from - 1].no, toNo: items[r.to - 1].no, count: r.to - r.from + 1, url: r.url })) };
+    }),
   };
 }
 
@@ -219,7 +224,9 @@ export default async function handler(request, response) {
         parsed = parseListItems(body.items);
       }
       if (parsed.error) return fail(response, 400, parsed.error);
-      const chosen = pickStops(parsed.stops);
+      // 1便・2便が別々のリストのとき：run（'1便' など）を指定すると、その便の分として取り込む（ほかの便はそのまま）
+      const run = /^\d{1,2}便$/.test(String(body.run ?? '').normalize('NFKC')) ? String(body.run).normalize('NFKC') : '';
+      const chosen = pickStops(parsed.stops).map((s) => (run ? { ...s, run } : s));
       if (action === 'preview') {
         if (!isDate(body.date)) return response.status(200).json({ total: parsed.stops.length, checked: parsed.checked, stops: chosen });
         // 取り違えの確かめ：同じ PDF がその日のほかのコースにもう入っていないか、選んだコースに別のリストが入っていないか
@@ -240,11 +247,12 @@ export default async function handler(request, response) {
         const others = [...byCourse].filter(([c]) => c !== course)
           .map(([c, list]) => ({ course: c, count: list.length, same: overlap(list) }))
           .filter((o) => o.same && o.same >= Math.min(keys.size, o.count) / 2);
-        const cur = byCourse.get(course) ?? [];
+        const cur = (byCourse.get(course) ?? []).filter((st) => !run || (st.run ?? '') === run);
         const doneBy = [...new Set(cur.map((st) => st.doneBy).filter(Boolean))];
         return response.status(200).json({
           ...result,
           course,
+          run,
           // 同じ店が半分以上入っている、ほかのコースのリスト
           others,
           // 選んだコースにすでに入っているリスト（same: 同じ店の数、doneBy: 完了にした人）
@@ -264,9 +272,9 @@ export default async function handler(request, response) {
       const ordered = body.pdfOrder === true ? picked : applySavedOrder(picked, ordersNow.rows.map(orderFromRow), course, placeKey);
       // 標準で位置が変わった店の数（画面で知らせて、PDF の順番に戻せるようにする）
       const reordered = ordered.filter((s, i) => s !== picked[i]).length;
-      const next = mergeLoaded(old, ordered, { course });
+      const next = run ? mergeRun(old, ordered, run, { course }) : mergeLoaded(old, ordered, { course });
       const results = await runOps(user.code, [replace(STOPS, { 日付: date, コース: course }, next.map((s) => stopToRow(s, date))), ...dayReads(date)]);
-      return response.status(200).json({ ...dayFrom(date, results, course), reordered, pastNotes });
+      return response.status(200).json({ ...dayFrom(date, results, course), reordered, pastNotes, run });
     }
 
     if (action === 'add') {

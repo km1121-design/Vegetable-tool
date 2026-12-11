@@ -148,12 +148,20 @@
       <p class="msg" id="dayMsg"></p>
       <p class="msg" id="undoRow" hidden><span id="undoText"></span> <button class="plain" id="undoLast">まとめて取り消す</button></p>
       <div class="back" id="backCard" hidden></div>
+      <div class="links" id="routes" hidden></div>
       <div id="stops"></div>
     </section>
 
     <section>
       <h2>配送リストを読み込む</h2>
       <p class="muted">その日の配送リスト（PDF）を選んでください。紙のリストなら、写真を撮るか写真を選んでも読み取れます。✔ がある行だけを配ります。✔ が無ければ全部を配ります。</p>
+      <div class="row runPick"><label for="importRun">このリストは</label>
+        <select id="importRun">
+          <option value="">全部</option>
+          <option value="1便">1便だけ</option>
+          <option value="2便">2便だけ</option>
+        </select></div>
+      <p class="muted">1便・2便のリストが別々に届いたときは「1便だけ」「2便だけ」を選んでから PDF を選びます。選んだ便だけが入れ替わり、もう片方の便はそのまま残ります。</p>
       <input id="pdf" type="file" accept="application/pdf,.pdf,image/*">
       <p class="msg" id="pdfMsg"></p>
       <div id="preview" hidden>
@@ -350,6 +358,7 @@
     if (!data.stops.length) say('dayMsg', 'この日の配送先はまだありません。下の「配送リストを読み込む」から PDF を選んでください。');
 
     renderBack(data);
+    renderRoutes(data);
 
     $('stops').replaceChildren(...data.stops.map((s0) => {
       // 送っている途中の完了は、押した時刻で先に完了として出す（取り消しなら未完了として出す）
@@ -496,6 +505,23 @@
     // 完了になった・消えた配送先は選んだものから外す
     for (const id of [...picked]) if (!data.stops.some((s) => s.id === id)) picked.delete(id);
     renderBulk();
+  }
+
+  /**
+   * ルート一括：まだ完了していない店を、便ごとに今いる場所から順に Google マップで案内する（10 件ずつ）。
+   * 残りが1件以下なら出さない（1件なら店の「道案内」で足りる）。
+   */
+  function renderRoutes(data) {
+    const box = $('routes');
+    const groups = data.runRoutes ?? [];
+    const left = groups.reduce((n, g) => n + g.count, 0);
+    box.hidden = left < 2;
+    if (box.hidden) return;
+    const buttons = groups.flatMap((g) => g.links.map((l) => el('a', {
+      className: 'btn', href: l.url, target: '_blank', rel: 'noopener',
+      textContent: `🗺 ${g.run ? `${g.run}の` : ''}残り ${l.fromNo === l.toNo ? `${l.fromNo}番` : `${l.fromNo}〜${l.toNo}番`}（${l.count}件）`,
+    })));
+    box.replaceChildren(el('p', { className: 'muted', textContent: 'ルート一括（今いる場所から、まだ完了していない店を順に案内します）' }), ...buttons);
   }
 
   /* ---------- 注意点の写真 ---------- */
@@ -1192,6 +1218,7 @@
     return items;
   }
 
+  $('importRun').onchange = () => { if ($('pdf').files[0]) $('pdf').onchange(); };
   $('pdf').onchange = async () => {
     const file = $('pdf').files[0];
     $('preview').hidden = true;
@@ -1216,7 +1243,7 @@
   /** 読み取った PDF の中身と、取り違えの確かめを出す（コースを選び替えたときも出し直す）。 */
   async function showPreview(src) {
     {
-      const data = await api('day', { method: 'POST', body: { action: 'preview', ...src, date: $('date').value, course: $('course').value } });
+      const data = await api('day', { method: 'POST', body: { action: 'preview', ...src, date: $('date').value, course: $('course').value, run: $('importRun').value } });
       pdfItems = src;
       const fromPhoto = Boolean(src.rows);
       lastPreview = data;
@@ -1229,7 +1256,8 @@
       // 過去の備考を入れた店は、その備考も出す（「前回の備考」）
       const noteOf = (s) => (s.notePast ? ` ／ 前回の備考：${s.note.replace(/\n/g, ' ')}` : fromPhoto && s.note ? ` ／ ${s.note.replace(/\n/g, ' ')}` : '');
       $('previewList').replaceChildren(...data.stops.map((s) => el('li', {}, el('span', { textContent: `${s.order}. ${s.run ? `[${s.run}] ` : ''}${s.name}` }), el('span', { className: 'muted', textContent: `${s.address}${noteOf(s)}` }))));
-      $('saveList').textContent = `この内容で ${$('date').value}（${$('course').value}）の配送先にする`;
+      const runText = $('importRun').value ? `の${$('importRun').value}` : '';
+      $('saveList').textContent = `この内容で ${$('date').value}（${$('course').value}${runText}）の配送先にする`;
       $('preview').hidden = false;
     }
   }
@@ -1241,7 +1269,7 @@
     for (const o of data.others ?? []) out.push(`この PDF は、この日の「${o.course}」にもう読み込まれています（同じ店が ${o.same} 件）。コースを確かめてください。`);
     const cur = data.current;
     if (cur && cur.same < Math.min(cur.count, data.stops.length) / 2) {
-      out.push(`「${data.course}」には、この日もう別の配送リスト（${cur.count} 件${cur.done ? `・完了 ${cur.done} 件${cur.doneBy.length ? `（${cur.doneBy.join('、')}）` : ''}` : ''}）が入っています。読み込むと置き換わります。`);
+      out.push(`「${data.course}${data.run ? `の${data.run}` : ''}」には、この日もう別の配送リスト（${cur.count} 件${cur.done ? `・完了 ${cur.done} 件${cur.doneBy.length ? `（${cur.doneBy.join('、')}）` : ''}` : ''}）が入っています。読み込むと置き換わります。`);
     }
     return out;
   }
@@ -1268,23 +1296,29 @@
     if (!pdfItems) return;
     const course = $('course').value;
     const warn = lastPreview ? previewWarnings(lastPreview) : [];
-    const plain = `${$('date').value}（${course}）の配送先を、読み込んだ内容に置き換えます。完了にした分はそのまま残ります。よろしいですか？`;
+    const run = $('importRun').value;
+    const other = run === '1便' ? '2便' : '1便';
+    const plain = run
+      ? `${$('date').value}（${course}）の${run}を、読み込んだ内容に置き換えます。${other}と、完了にした分はそのまま残ります。よろしいですか？`
+      : `${$('date').value}（${course}）の配送先を、読み込んだ内容に置き換えます。完了にした分はそのまま残ります。よろしいですか？`;
+    const hasRunNow = run ? (day?.stops ?? []).some((s) => (s.run ?? '') === run) : (day?.stops ?? []).length > 0;
     if (warn.length && !confirm(`${warn.join('\n')}\n\nこのまま ${course} に読み込みますか？`)) return;
-    if (!warn.length && day && day.stops.length && !confirm(plain)) return;
+    if (!warn.length && hasRunNow && !confirm(plain)) return;
     $('saveList').disabled = true;
     say('pdfMsg', '保存しています…');
     try {
-      const data = await api('day', { method: 'POST', body: { action: 'save', date: $('date').value, course, ...pdfItems } });
+      const data = await api('day', { method: 'POST', body: { action: 'save', date: $('date').value, course, run, ...pdfItems } });
       showDay(data);
       storage.set(courseKey(), course);
       lastPreview = null;
       // 並び順の標準（前に入れ替えた順番）で並べ替えたときは知らせて、PDF の順番に戻せるようにする
-      lastSaved = data.reordered ? { date: $('date').value, course, src: pdfItems } : null;
+      lastSaved = data.reordered ? { date: $('date').value, course, src: { ...pdfItems, run } } : null;
       $('pdfOrderBtn').hidden = !lastSaved;
       const past = data.pastNotes ? `備考の無い ${data.pastNotes} 件に、前に取り込んだときの備考を入れました。` : '';
+      const savedRun = run ? `${run}として保存しました。` : '保存しました。';
       say('pdfMsg', data.reordered
-        ? `保存しました。${past}前に入れ替えた順番（${course}の標準）に合わせて、${data.reordered}件の順番を並べ替えました。PDF の順番のままがよければ、下のボタンを押してください。`
-        : `保存しました。${past}`);
+        ? `${savedRun}${past}前に入れ替えた順番（${course}の標準）に合わせて、${data.reordered}件の順番を並べ替えました。PDF の順番のままがよければ、下のボタンを押してください。`
+        : `${savedRun}${past}`);
       $('preview').hidden = true;
       $('pdf').value = '';
       pdfItems = null;
