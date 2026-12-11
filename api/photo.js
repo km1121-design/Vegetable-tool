@@ -13,7 +13,8 @@ import { NOTES, noteFromRow } from '../src/domain/tables.js';
 
 export default async function handler(request, response) {
   response.setHeader('Cache-Control', 'no-store');
-  const user = await requireUser(request, response);
+  // 写真を返す前に必ずシートを読む（そこでコードを確かめる）ので、ここでは聞かない
+  const user = await requireUser(request, response, { verify: false });
   if (!user) return;
   if (request.method !== 'GET') return response.status(405).json({ code: 'server', error: 'GET で呼び出してください。' });
 

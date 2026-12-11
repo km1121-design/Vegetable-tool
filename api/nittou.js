@@ -15,7 +15,8 @@ import { courseBook, isDate, jstNow } from '../src/domain/route.js';
 
 export default async function handler(request, response) {
   response.setHeader('Cache-Control', 'no-store');
-  const user = await requireUser(request, response);
+  // 全員分（管理者）を見るときだけ、ここでシートに管理者かを聞く。ほかはシートの読み書きでコードを確かめる
+  const user = await requireUser(request, response, { verify: request.method === 'GET' && request.query?.all === '1' });
   if (!user) return;
 
   try {

@@ -1274,3 +1274,37 @@ test('後から届いた完了（送り待ち）は、押した時刻で記録�
     assert.notEqual(r3.data.stops.find((s) => s.id === c).doneAt, hm(now - 200));
   }
 });
+
+test('完了などはシートを1回だけ呼ぶ（コードの確かめは読み書きの中で）。止めたコードは通らない・管理者の確かめはシートで', async () => {
+  const { tab } = loadAppsScript(USERS);
+  const token = await signIn('1111');
+  const date = '2026-11-24';
+  const added = await call(day, { token, body: { action: 'add', date, stop: { name: '見本商店', address: '東京都見本区1-1' } } });
+  assert.equal(added.status, 200);
+  assert.equal((await call(day, { token, body: { action: 'add', date, stop: { name: '見本食堂', address: '東京都見本区2-2' } } })).status, 200);
+  const id = added.data.stops[0].id;
+  // シートの呼び出しを数える
+  const real = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (...args) => { calls += 1; return real(...args); };
+  try {
+    const done = await call(day, { token, body: { action: 'doneMany', date, ids: [id], done: true } });
+    assert.equal(done.status, 200);
+    assert.equal(calls, 1, '完了1回でシートの呼び出しは1回');
+    calls = 0;
+    assert.equal((await call(day, { token, method: 'GET', url: `/api/day?date=${date}` })).status, 200);
+    assert.equal(calls, 1, '開くときも1回');
+  } finally {
+    globalThis.fetch = real;
+  }
+  // 管理者でない人は、全員分の日当を見られない（シートに聞いて確かめる）
+  assert.equal((await call(nittou, { token, method: 'GET', url: '/api/nittou?all=1' })).status, 403);
+  const admin = await signIn('9999');
+  assert.equal((await call(nittou, { token: admin, method: 'GET', url: '/api/nittou?all=1' })).status, 200);
+  // コードを止めたら、通行証が正しくても完了・写真・日当は通らない
+  tab('利用者').rows[1][2] = '停止';
+  assert.equal((await call(day, { token, body: { action: 'doneMany', date, ids: [id], done: true } })).status, 401);
+  assert.equal((await call(day, { token, method: 'GET', url: `/api/day?date=${date}` })).status, 401);
+  assert.equal((await call(photo, { token, method: 'GET', url: '/api/photo?id=abcdefghijk' })).status, 401);
+  assert.equal((await call(nittou, { token, body: { kind: 'start', date } })).status, 401);
+});

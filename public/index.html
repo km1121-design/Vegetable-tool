@@ -203,7 +203,6 @@
     <button id="bulkClear" class="sub">やめる</button>
   </div>
 </main>
-<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
   const TOKEN_KEY = 'enishi-token';
@@ -1155,8 +1154,28 @@
 
   /* ---------- 配送リスト（PDF）の読み込み ---------- */
 
+  /**
+   * PDF を読む部品（pdf.js）は、PDF を取り込むときにだけ読み込む（アプリを開くたびに読まない）。
+   * 失敗したら次に押したとき読み直す。
+   */
+  let pdfJsLoading = null;
+  function loadPdfJs() {
+    if (window.pdfjsLib) return Promise.resolve();
+    pdfJsLoading ??= new Promise((resolve, reject) => {
+      const tag = document.createElement('script');
+      tag.src = `${PDFJS}build/pdf.min.js`;
+      tag.onload = () => (window.pdfjsLib ? resolve() : reject());
+      tag.onerror = () => { tag.remove(); reject(); };
+      document.head.append(tag);
+    }).catch(() => {
+      pdfJsLoading = null;
+      throw new Error('PDF を読む部品を読み込めませんでした。電波の良いところでもう一度選んでください。');
+    });
+    return pdfJsLoading;
+  }
+
   async function readPdf(file) {
-    if (!window.pdfjsLib) throw new Error('PDF を読む部品を読み込めませんでした。電波の良いところでもう一度開いてください。');
+    await loadPdfJs();
     pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS}build/pdf.worker.min.js`;
     const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), cMapUrl: `${PDFJS}cmaps/`, cMapPacked: true }).promise;
     const items = [];

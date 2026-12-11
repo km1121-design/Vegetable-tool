@@ -1,0 +1,198 @@
+/**
+ * 画面の自動試験（npm run test:e2e）。iPhone 13 のまねをした Chromium で、本物の画面を動かす。
+ * シートは模擬（test/e2e/server.js）。LINE・pdf.js（CDN）には接続せず、ここで差し替える。
+ * 日付は試験ごとに変えて、ほかの試験の配送先と混ざらないようにする。
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { chromium, devices } from 'playwright';
+
+const PORT = '8799';
+const BASE = `http://localhost:${PORT}`;
+let server;
+let browser;
+
+test.before(async () => {
+  server = spawn(process.execPath, [new URL('./server.js', import.meta.url).pathname], { env: { ...process.env, E2E_PORT: PORT }, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((resolve, reject) => {
+    server.stdout.on('data', (d) => { if (String(d).includes(PORT)) resolve(); });
+    server.on('exit', (code) => reject(new Error(`server exited ${code}`)));
+  });
+  browser = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
+});
+
+test.after(async () => {
+  await browser?.close();
+  server?.kill();
+});
+
+/** 配送日を選ぶ（開き直すと今日に戻るので、そのたびに選ぶ）。 */
+async function pickDate(page, date) {
+  await page.fill('#date', date);
+  await page.dispatchEvent('#date', 'change');
+  await page.waitForTimeout(100);
+  await page.waitForFunction(() => !/読み込んでいます|確かめています/.test(document.querySelector('#dayMsg')?.textContent ?? ''));
+}
+
+/** ログインして、その日（date）に配送先 names を足した画面を返す。 */
+async function open(date, names = []) {
+  const ctx = await browser.newContext({ ...devices['iPhone 13'], locale: 'ja-JP', serviceWorkers: 'block' });
+  // LINE は開かずに、開こうとした URL だけ覚える
+  const line = [];
+  await ctx.route('https://line.me/**', (r) => { line.push(decodeURIComponent(r.request().url())); return r.fulfill({ status: 200, contentType: 'text/html', body: 'line' }); });
+  const page = await ctx.newPage();
+  // LINE を開いた新しい窓は閉じる
+  page.on('popup', (pg) => pg.close().catch(() => {}));
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('dialog', (d) => d.accept());
+  await page.goto(BASE);
+  await page.fill('#code', '1111');
+  await page.click('#loginBtn');
+  await page.waitForSelector('#app:not([hidden])');
+  await pickDate(page, date);
+  for (const name of names) {
+    await page.fill('#addName', name);
+    await page.fill('#addAddress', '東京都見本区1-1');
+    await page.click('#addBtn');
+    await page.waitForFunction((n) => [...document.querySelectorAll('.stop .name')].some((e) => e.textContent === n), name);
+  }
+  return { ctx, page, line, errors };
+}
+
+const doneRows = (page) => page.locator('.stop .fold').allTextContents();
+const doneButtons = (page) => page.getByText('完了 → LINE', { exact: true });
+/** 完了の送信（doneMany）を、ms ミリ秒遅らせる・止める（ms が null なら返事をしない）。 */
+async function holdDone(page, ms) {
+  await page.route('**/api/day', async (r) => {
+    if (!(r.request().postData() || '').includes('doneMany')) return r.continue();
+    if (ms === null) return; // 返事をしない（iPhone で LINE に切り替えたときに送信が止まるまね）
+    await new Promise((x) => setTimeout(x, ms));
+    return r.continue();
+  });
+}
+
+test('アプリを開いた時点では PDF の部品を読み込まない。PDF を選ぶと読み込んで取り込める', async () => {
+  const { ctx, page, errors } = await open('2030-01-07');
+  const pdfRequests = [];
+  // pdf.js の代わり：見本の配送リスト（2件）の文字を返す
+  await ctx.route('https://cdn.jsdelivr.net/**', (r) => {
+    pdfRequests.push(r.request().url());
+    const cell = (center, y, s) => ({ str: s, width: s.length * 4.5, transform: [1, 0, 0, 1, center - (s.length * 4.5) / 2, 800 - y] });
+    const items = [cell(188, 62, '会社名'), cell(304, 62, '住所'), cell(472, 62, '備考'),
+      cell(188, 80, '見本食堂'), cell(304, 80, '東京都見本区1-2-3'), cell(472, 80, '10時まで'),
+      cell(188, 100, '見本商店'), cell(304, 100, '東京都見本区4-5-6')];
+    const body = `window.pdfjsLib = { GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.resolve({ numPages: 1,
+      getPage: async () => ({ getViewport: () => ({ height: 800 }), getTextContent: async () => ({ items: ${JSON.stringify(items)} }) }) }) }) };`;
+    return r.fulfill({ status: 200, contentType: 'text/javascript', body });
+  });
+  assert.equal(await page.evaluate(() => Boolean(window.pdfjsLib)), false, '開いただけでは読み込まない');
+  assert.equal(pdfRequests.length, 0);
+  await page.setInputFiles('#pdf', { name: 'list.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 見本') });
+  await page.waitForSelector('#preview:not([hidden])');
+  assert.equal(pdfRequests.length, 1, 'PDF を選んだときに1回だけ読み込む');
+  assert.match(await page.textContent('#preview'), /見本食堂[\s\S]*見本商店/);
+  await page.click('#saveList');
+  await page.waitForFunction(() => document.querySelectorAll('.stop').length === 2);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('完了を押すと、返事を待たずにすぐ「完了（送信中）」になり、件数も増える。LINE には店名と件数が入る', async () => {
+  const { ctx, page, line, errors } = await open('2030-01-08', ['甲', '乙', '丙']);
+  await holdDone(page, 2000);
+  await doneButtons(page).first().click();
+  await page.waitForTimeout(200);
+  const rows = await doneRows(page);
+  assert.equal(rows.length, 1);
+  assert.match(rows[0], /^✓ 完了 \d{2}:\d{2}（送信中）/);
+  assert.match(await page.textContent('#progress'), /完了 1 \/ 3 件/);
+  // 返事が来る前に2件目も押せる
+  await doneButtons(page).first().click();
+  await page.waitForTimeout(200);
+  assert.equal((await doneRows(page)).filter((t) => t.includes('送信中')).length, 2);
+  // 返事が来ると（送信中）が消える
+  await page.waitForFunction(() => !document.body.innerText.includes('送信中'), null, { timeout: 15000 });
+  assert.equal((await doneRows(page)).length, 2);
+  assert.ok(line.some((u) => u.includes('甲　1/3')), `LINE の文: ${line.join(' | ')}`);
+  assert.ok(line.some((u) => u.includes('乙　2/3')));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('シートが断ったときは、完了の表示を元に戻して知らせる', async () => {
+  const { ctx, page, errors } = await open('2030-01-09', ['甲']);
+  await page.route('**/api/day', (r) => ((r.request().postData() || '').includes('doneMany')
+    ? r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: '見本の失敗' }) })
+    : r.continue()));
+  await doneButtons(page).first().click();
+  await page.waitForFunction(() => document.querySelector('#dayMsg')?.textContent.includes('見本の失敗'));
+  assert.equal((await doneRows(page)).length, 0);
+  assert.equal(await doneButtons(page).count(), 1);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('電波が無いときは送り待ちに残り、開き直すと押した時刻のまま送る', async () => {
+  const { ctx, page, errors } = await open('2030-01-10', ['甲', '乙']);
+  await page.route('**/api/day', (r) => ((r.request().postData() || '').includes('doneMany') ? r.abort('internetdisconnected') : r.continue()));
+  await doneButtons(page).first().click();
+  await page.waitForFunction(() => document.querySelector('#dayMsg')?.textContent.includes('電波が弱く'));
+  assert.ok(await page.evaluate(() => localStorage.getItem('enishi-outbox')), '端末に送り待ちが残る');
+  await page.unroute('**/api/day');
+  await page.reload();
+  // 開き直すと、送り待ちを自動で送る
+  await page.waitForFunction(() => localStorage.getItem('enishi-outbox') === null, null, { timeout: 15000 });
+  await pickDate(page, '2030-01-10');
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1 && !document.body.innerText.includes('送信中'));
+  assert.equal(await doneButtons(page).count(), 1);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('送信が返事のないまま止まっても、アプリに戻れば送り直して完了になる', async () => {
+  const { ctx, page, errors } = await open('2030-01-11', ['甲', '乙', '丙']);
+  await holdDone(page, null);
+  await doneButtons(page).first().click();
+  await page.waitForTimeout(200);
+  await doneButtons(page).first().click();
+  await page.waitForTimeout(500);
+  assert.equal((await doneRows(page)).filter((t) => t.includes('送信中')).length, 2);
+  await page.unroute('**/api/day');
+  // LINE に切り替えて（裏に回って）戻ったまね
+  const flip = (state) => page.evaluate((s) => {
+    Object.defineProperty(document, 'visibilityState', { value: s, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+  await flip('hidden');
+  await page.waitForTimeout(100);
+  await flip('visible');
+  await page.waitForFunction(() => !document.body.innerText.includes('送信中'), null, { timeout: 10000 });
+  assert.equal((await doneRows(page)).length, 2);
+  assert.equal(await doneButtons(page).count(), 1);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('注意点は保存を待たずに出て、シートにも残る（開き直しても出る）', async () => {
+  const { ctx, page, errors } = await open('2030-01-12', ['甲']);
+  await page.route('**/api/day', async (r) => {
+    if ((r.request().postData() || '').includes('"note"')) await new Promise((x) => setTimeout(x, 1500));
+    return r.continue();
+  });
+  await page.getByText('注意点を書く').first().click();
+  await page.fill('#editor textarea', '裏口から入る');
+  await page.click('#editorSave');
+  await page.waitForTimeout(200);
+  assert.equal(await page.isVisible('#editor'), false, '枠はすぐ閉じる');
+  assert.match(await page.textContent('.stop .caution'), /裏口から入る/);
+  await page.waitForFunction(() => document.querySelector('#dayMsg')?.textContent.includes('保存しました'), null, { timeout: 10000 });
+  await page.reload();
+  await page.waitForSelector('#app:not([hidden])');
+  await pickDate(page, '2030-01-12');
+  await page.waitForFunction(() => document.querySelector('.stop .caution')?.textContent.includes('裏口から入る'));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
