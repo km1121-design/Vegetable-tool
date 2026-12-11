@@ -221,17 +221,22 @@
   const el = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
   const say = (id, text, bad = false) => { $(id).className = bad ? 'msg bad' : 'msg'; $(id).textContent = text; };
 
-  async function api(path, { method = 'GET', body, keepalive = false } = {}) {
+  async function api(path, { method = 'GET', body, keepalive = false, timeout = 0, signal } = {}) {
     // 配送リストは「日付＋コース」ごと。開いているコースの操作として送る
     if (path === 'day' && body && !body.course && day?.course) body = { ...body, course: day.course };
     const token = storage.get(TOKEN_KEY);
+    // 返事が来ないまま止まらないように、時間を区切る（切れたら「電波」と同じ扱い＝送り待ちに残す）
+    const ctrl = new AbortController();
+    const timer = timeout ? setTimeout(() => ctrl.abort(), timeout) : 0;
+    signal?.addEventListener('abort', () => ctrl.abort());
     const res = await fetch(`/api/${path}`, {
+      signal: ctrl.signal,
       method,
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: body ? JSON.stringify(body) : undefined,
       // LINE を開いてアプリが裏に回っても、送り切るように
       keepalive,
-    });
+    }).finally(() => clearTimeout(timer));
     const data = await res.json().catch(() => ({}));
     const fail = (message) => Object.assign(new Error(message), { status: res.status });
     if (res.status === 401 && path !== 'login') { logout(); throw fail(data.error || 'もう一度ログインしてください。'); }
@@ -865,12 +870,16 @@
   const writeOutbox = (list) => storage.set(OUTBOX, list.length ? JSON.stringify(list) : null);
   let doneChain = Promise.resolve();
   let dayWrites = 0;
+  // 送っている途中の完了（k → 止めるための印と、送り始めた時刻）
+  const inFlight = new Map();
   function pushDone(entry) {
     dayWrites += 1;
     entry.ids.forEach((id) => pendingDone.add(id));
     const run = doneChain.then(async () => {
+      const ctrl = new AbortController();
+      inFlight.set(entry.k, { ctrl, at: Date.now() });
       try {
-        const data = await api('day', { method: 'POST', keepalive: true, body: { action: 'doneMany', date: entry.date, course: entry.course, ids: entry.ids, done: entry.done, lockedIds: entry.lockedIds, at: entry.at } });
+        const data = await api('day', { method: 'POST', keepalive: true, timeout: 15000, signal: ctrl.signal, body: { action: 'doneMany', date: entry.date, course: entry.course, ids: entry.ids, done: entry.done, lockedIds: entry.lockedIds, at: entry.at } });
         writeOutbox(readOutbox().filter((o) => o.k !== entry.k));
         return data;
       } catch (error) {
@@ -879,6 +888,7 @@
         else error.queued = true;
         throw error;
       } finally {
+        inFlight.delete(entry.k);
         entry.ids.forEach((id) => pendingDone.delete(id));
       }
     });
@@ -897,6 +907,7 @@
         // 送り待ちに残っている：画面では「記録しています…」のまま
         entry.ids.forEach((id) => pendingDone.add(id));
         say('dayMsg', `電波が弱く、完了をまだ送れていません。電波が戻ると、押した時刻（${entry.at}）のまま自動で送ります。`, true);
+        retryLater();
         return null;
       }
       throw error;
@@ -904,9 +915,19 @@
   }
   /** 送り待ちの完了を送り直す（開いたとき・前に戻ったとき・電波が戻ったとき）。 */
   let flushing = false;
+  let hiddenAt = 0;
+  let retryTimer = 0;
+  let retryWait = 5000;
+  /** 送り待ちが残っていれば、少し待って送り直す（5秒・10秒…最長1分ごと）。 */
+  function retryLater() {
+    if (retryTimer || !readOutbox().length) return;
+    retryTimer = setTimeout(() => { retryTimer = 0; flushOutbox(); }, retryWait);
+    retryWait = Math.min(retryWait * 2, 60000);
+  }
   async function flushOutbox() {
     if (flushing) return;
-    const waiting = readOutbox();
+    // いま送っている途中の分は二重に送らない
+    const waiting = readOutbox().filter((o) => !inFlight.has(o.k));
     if (!waiting.length) return;
     flushing = true;
     let last = null;
@@ -914,6 +935,7 @@
       try { last = await pushDone(entry); } catch (error) { if (error.queued) { entry.ids.forEach((id) => pendingDone.add(id)); break; } }
     }
     flushing = false;
+    if (readOutbox().length) retryLater(); else retryWait = 5000;
     if (last && day && last.date === day.date && last.course === day.course) {
       showDay(last);
       noteEnd(last);
@@ -1438,11 +1460,16 @@
   // しばらく閉じていたアプリを前に戻したときも延ばす（半日に1回まで）
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') saveScroll();
-    if (document.visibilityState === 'visible') flushOutbox();
+    if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+    if (document.visibilityState === 'visible') {
+      // LINE などに切り替えている間に止まった送信は、待たずに打ち切って送り直す
+      for (const { ctrl, at } of inFlight.values()) if (at <= hiddenAt) ctrl.abort();
+      setTimeout(flushOutbox, 300);
+    }
     if (document.visibilityState === 'visible' && Date.now() - lastResume > 12 * 3600e3) resumeLogin();
   });
   window.addEventListener('pagehide', saveScroll);
-  window.addEventListener('online', () => flushOutbox());
+  window.addEventListener('online', () => { retryWait = 5000; flushOutbox(); });
 </script>
 </body>
 </html>
