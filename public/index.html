@@ -758,7 +758,17 @@
 
   /* ---------- LINE への報告（LINE の送信画面を、文面を入れた状態で開く。送り先は本人が選ぶ） ---------- */
 
-  const lineUrl = (text) => `https://line.me/R/share?text=${encodeURIComponent(text)}`;
+  /*
+   * スマホは LINE アプリを直接開く（line://）。https の line.me を新しい窓で開くと、
+   * 「LINEアプリを開いて続行して下さい」のページを一度はさんでしまうため。パソコンは line.me のまま。
+   */
+  const onPhone = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const lineUrl = (text) => (onPhone ? `line://msg/text/${encodeURIComponent(text)}` : `https://line.me/R/share?text=${encodeURIComponent(text)}`);
+  // line:// は同じ窓で開く（新しい窓だと空のページが残る）。押した瞬間に target を外す
+  document.addEventListener('click', (event) => {
+    const a = event.target.closest?.('a[href^="line:"]');
+    if (a) a.removeAttribute('target');
+  }, true);
   /** 完了の報告：「あぶる 板橋店　3/8」（何件目が終わったか／その日の全件数）。 */
   function doneReport(stop) {
     return doneLines([stop]).join('\n');
