@@ -1,4 +1,6 @@
-# 試験（PR と main への push のたびに npm test）
+# 試験（PR と main への push のたびに）
+#   test … npm test（サーバー側・シートのスクリプトの通し試験）
+#   e2e  … npm run test:e2e（画面の自動試験。Chromium で本物の画面を動かす。シートは模擬）
 name: 試験
 on:
   pull_request:
@@ -13,3 +15,14 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm test
+  e2e:
+    # ubuntu-latest（26.04）は、ブラウザの部品を入れるときに Microsoft のパッケージ置き場が 403 を返して止まるため、24.04 に固定する
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e

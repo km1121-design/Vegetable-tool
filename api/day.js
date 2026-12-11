@@ -176,7 +176,8 @@ async function readDay(code, date, want) {
 
 export default async function handler(request, response) {
   response.setHeader('Cache-Control', 'no-store');
-  const user = await requireUser(request, response);
+  // シートの読み書きのたびにシート側がコードを確かめるので、ここでは聞かない（シートの呼び出しを1回減らす）
+  const user = await requireUser(request, response, { verify: false });
   if (!user) return;
 
   try {

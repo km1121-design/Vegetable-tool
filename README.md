@@ -83,7 +83,7 @@ SBS配送ツールで使っている骨組みだけを抜き出したもので�
 
 1. このフォルダを新しいリポジトリにコピーする（GitHub の「テンプレートリポジトリ」にしておくと、ボタン1つで複製できる）
 2. `src/domain/records.js`・`api/records.js`・`apps-script/endpoint.gs` の記録タブを、そのアプリの業務に合わせて書き換える
-3. `npm test` が通ることを確かめる
+3. `npm test` と `npm run test:e2e`（画面の自動試験。初回は `npm ci`）が通ることを確かめる
 
 ## 手元で動かす
 
@@ -91,6 +91,7 @@ SBS配送ツールで使っている骨組みだけを抜き出したもので�
 cp .dev.vars.example .dev.vars   # 中身を自分の値に（.dev.vars は Git に入らない）
 npm run dev                      # http://localhost:8788
 npm test
+npm ci && npm run test:e2e         # 画面の自動試験（Chromium が見つからないときは PW_CHROMIUM=/opt/pw-browsers/chromium を付ける）
 ```
 
 ## シートのスクリプトの自動更新

@@ -32,14 +32,19 @@ export async function lookupUser(code) {
 /**
  * API の入口で呼ぶ。通れば {name, code, admin}。通らなければ 401/502 を返して null。
  * 権限（admin）は画面の表示に頼らず、ここで毎回シートから読み直したものを使う。
+ *
+ * verify: false … ここではシートに聞かない（速さのため。シートの呼び出しが1回減る）。
+ *   その後に必ずシートの読み書き（runOps）をする API だけで使う。シート側が毎回コードを確かめ、
+ *   止めたコードなら 401 になる。admin は分からないので false にする（管理者の確認が要る所では使わない）。
  */
-export async function requireUser(request, response) {
+export async function requireUser(request, response, { verify = true } = {}) {
   const session = verifySession(readBearer(request));
   const deny = (message) => {
     response.status(401).json({ code: 'unauthorized', error: message });
     return null;
   };
   if (!session) return deny('利用コードを入力してください。');
+  if (!verify) return { name: session.name, code: normalizeCode(session.code), admin: false };
 
   let user;
   try {
