@@ -16,7 +16,8 @@ jobs:
           node-version-file: .node-version
       - run: npm test
   e2e:
-    runs-on: ubuntu-latest
+    # ubuntu-latest（26.04）は、ブラウザの部品を入れるときに Microsoft のパッケージ置き場が 403 を返して止まるため、24.04 に固定する
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
