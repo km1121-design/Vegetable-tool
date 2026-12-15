@@ -134,6 +134,7 @@
 
   <div id="app" hidden>
     <p><span id="who"></span> <button class="plain" id="logout">ログアウト</button> ／ <a href="/manual.html" style="color:var(--accent)">使い方</a></p>
+    <p class="muted" id="lineModeRow" hidden><label>LINE の開き方：<select id="lineMode"><option value="share">共有メニューから送る</option><option value="link">前の開き方（LINE のページを通る）</option></select></label></p>
 
     <section>
       <div class="row">
@@ -797,11 +798,34 @@
   // 「LINEアプリを開いて続行して下さい。」のページが後ろに残るので、アプリに戻ったら閉じる
   let lineWin = null;
   let lineOpenedAt = 0;
+  // スマホでは、LINE のページ（line.me）を通らずに、スマホの共有メニューから LINE に渡す。
+  // ページを通ると、端末によって「LINEアプリを開いて続行して下さい。」の画面が残るため。
+  // 合わない端末は「LINE の開き方」で前の開き方に戻せる（その端末だけ）
+  const LINE_MODE_KEY = 'enishi-line-mode';
+  const canShare = typeof navigator.share === 'function' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+  const shareMode = () => canShare && storage.get(LINE_MODE_KEY) !== 'link';
+  if (canShare) {
+    $('lineModeRow').hidden = false;
+    $('lineMode').value = shareMode() ? 'share' : 'link';
+    $('lineMode').onchange = () => storage.set(LINE_MODE_KEY, $('lineMode').value === 'link' ? 'link' : null);
+  }
   document.addEventListener('click', (event) => {
     const a = event.target.closest?.('a[href^="https://line.me/"]');
     // 鍵の確認待ちなどで止めたときは、それぞれのボタンが preventDefault している
     if (!a || event.defaultPrevented) return;
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const text = new URL(a.href).searchParams.get('text');
+    if (shareMode() && text) {
+      event.preventDefault();
+      const url = a.href;
+      navigator.share({ text }).catch((error) => {
+        // 自分でやめたときは何もしない（完了などの記録はそのまま）
+        if (error?.name === 'AbortError') return;
+        // 共有メニューが使えない端末は、前の開き方で開く
+        try { window.open(url, '_blank'); } catch {}
+      });
+      return;
+    }
     // ホーム画面から開いたときだけ。ブラウザで開いているときは、LINE の Web で送る途中の窓を閉じないように触らない
     const homeApp = navigator.standalone === true || window.matchMedia?.('(display-mode: standalone)').matches;
     if (!homeApp) return;
