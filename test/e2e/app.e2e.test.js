@@ -285,8 +285,7 @@ test('スマホでは共有メニューで LINE に渡す（LINE のページは
   await doneButtons(page).first().click();
   await page.waitForFunction(() => window.__shared.length === 1);
   assert.equal(await page.evaluate(() => window.__shared[0]), '甲　1/2');
-  await page.waitForFunction(() => !document.body.innerText.includes('送信中'));
-  assert.equal((await doneRows(page)).length, 1);
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1 && !document.body.innerText.includes('送信中'));
   assert.equal(popups.length, 0);
   assert.equal(line.length, 0);
   // 前の開き方に戻すと、LINE のページを開く
