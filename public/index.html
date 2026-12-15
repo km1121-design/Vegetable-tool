@@ -793,6 +793,32 @@
   /* ---------- LINE への報告（LINE の送信画面を、文面を入れた状態で開く。送り先は本人が選ぶ） ---------- */
 
   const lineUrl = (text) => `https://line.me/R/share?text=${encodeURIComponent(text)}`;
+  // LINE の窓は自分で開いて覚えておく。ホーム画面のアプリでは、LINE に移ったあとも
+  // 「LINEアプリを開いて続行して下さい。」のページが後ろに残るので、アプリに戻ったら閉じる
+  let lineWin = null;
+  let lineOpenedAt = 0;
+  document.addEventListener('click', (event) => {
+    const a = event.target.closest?.('a[href^="https://line.me/"]');
+    // 鍵の確認待ちなどで止めたときは、それぞれのボタンが preventDefault している
+    if (!a || event.defaultPrevented) return;
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    // ホーム画面から開いたときだけ。ブラウザで開いているときは、LINE の Web で送る途中の窓を閉じないように触らない
+    const homeApp = navigator.standalone === true || window.matchMedia?.('(display-mode: standalone)').matches;
+    if (!homeApp) return;
+    let win = null;
+    try { win = window.open(a.href, '_blank'); } catch {}
+    if (!win) return; // 開けなければ、ふつうのリンクのまま開く
+    event.preventDefault();
+    lineWin = win;
+    lineOpenedAt = Date.now();
+  });
+  function closeLineWin() {
+    // 開いた直後の切り替わりでは閉じない（LINE に移る前に閉じてしまわないように）
+    if (!lineWin || Date.now() - lineOpenedAt < 1500) return;
+    const win = lineWin;
+    lineWin = null;
+    try { if (win && !win.closed) win.close(); } catch {}
+  }
   /** 完了の報告：「あぶる 板橋店　3/8」（何件目が終わったか／その日の全件数）。 */
   function doneReport(stop) {
     return doneLines([stop]).join('\n');
@@ -1521,6 +1547,7 @@
     if (document.visibilityState === 'hidden') saveScroll();
     if (document.visibilityState === 'hidden') hiddenAt = Date.now();
     if (document.visibilityState === 'visible') {
+      closeLineWin();
       // LINE などに切り替えている間に止まった送信は、待たずに打ち切って送り直す
       for (const { ctrl, at } of inFlight.values()) if (at <= hiddenAt) ctrl.abort();
       setTimeout(flushOutbox, 300);
@@ -1528,6 +1555,7 @@
     if (document.visibilityState === 'visible' && Date.now() - lastResume > 12 * 3600e3) resumeLogin();
   });
   window.addEventListener('pagehide', saveScroll);
+  window.addEventListener('focus', closeLineWin);
   window.addEventListener('online', () => { retryWait = 5000; flushOutbox(); });
 </script>
 </body>
