@@ -9,6 +9,7 @@
  *   （done・doneMany：その日が全部完了になったら日当の「終了」を自動で入れる（ended）。全部完了から戻したら消す（endCleared））
  *   （配送リストは「日付＋コース」ごと。GET は ?course=、POST は body.course で開くコースを選ぶ。返り値の listed はその日にリストのあるコース）
  *   （save：返り値の reordered は、並び順の標準で位置が変わった店の数。pdfOrder: true で標準を当てずに PDF の順番のまま）
+ *   GET  ?date=…&fill=1                          … 開いたコースにその日のリストが無ければ、そのコースの前回（同じ曜日を優先）の配送先を入れて返す（filledFrom: {date, count}）
  *   GET  ?places=1                               … 急な追加の候補（これまでに入った店。同じ店は1つ・新しい日の住所と備考）
  *   POST {action:'doneMany', date, ids, done}     … まとめて完了にする・戻す（done:false で戻す。最大 50 件。見つからない ID は missing に数を返す）
  *   POST {action:'note', date, name, text}        … 配送先の注意点を書く・直す（空で消す）。次の日以降も同じ配送先に出る
@@ -26,7 +27,7 @@
 import { requireUser } from '../src/auth/users.js';
 import { runOps, read, upsert, replace } from '../src/storage/sheet.js';
 import { STOPS, NOTES, ORDERS, PAYS, COURSE_TAB, stopFromRow, stopToRow, noteFromRow, orderFromRow } from '../src/domain/tables.js';
-import { mergeLoaded, mergeRun, insertStop, removeStops, moveStopTo, placeBook, newStopId, applySavedOrder, orderKey, fillPastNotes } from '../src/domain/day.js';
+import { mergeLoaded, mergeRun, insertStop, removeStops, moveStopTo, placeBook, newStopId, applySavedOrder, orderKey, fillPastNotes, lastCourseList } from '../src/domain/day.js';
 import {
   DEPARTURE, DEPARTURE_NAME, courseBook, isDate, jstNow,
   parseListItems, cleanRows, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
@@ -204,8 +205,27 @@ export default async function handler(request, response) {
       const book = courseBook(results[2].rows);
       const noList = !results[0].rows.length;
       const known = (c) => (noList && book.has(c) ? c : '');
-      const want = request.query?.course || (listedHas(mine) ? mine : listedHas(prefer) ? prefer : known(mine) || known(prefer));
-      return response.status(200).json(dayFrom(date, results, want));
+      const usual = known(mine) || known(prefer);
+      const want = request.query?.course || (listedHas(mine) ? mine : listedHas(prefer) ? prefer : usual);
+      const opened = dayFrom(date, results, want);
+      // 前回の配送先を自動で入れる（fill=1）：開いたコースにその日のリストがまだ無いとき。
+      // コースを自分で選んだときは今日から先の日、選ばずに開いたときは今日の「いつものコース」（出発を押した・この端末で最後に選んだ）だけ
+      const today = jstNow().date;
+      const chose = Boolean(request.query?.course);
+      const mayFill = request.query?.fill === '1' && !opened.stops.length && book.has(opened.course)
+        && (chose ? date >= today : date === today && usual === opened.course);
+      if (!mayFill) return response.status(200).json(opened);
+      const [ever] = await runOps(user.code, [read(STOPS)]);
+      const last = lastCourseList(ever.rows.map(stopFromRow), date, opened.course, (s) => courseOf(s, s.date, book));
+      if (!last?.stops.length) return response.status(200).json(opened);
+      // ID は「日付＋コース＋番号」で決める（2台が同時に開いても同じ行になる）。完了の列は渡さない（先に付いた完了を消さない）
+      const tag = `f${date.replaceAll('-', '')}${[...opened.course].reduce((h, ch) => (h * 31 + ch.codePointAt(0)) >>> 0, 7).toString(36)}`;
+      const rows = last.stops.map((s, i) => {
+        const { 完了時刻, 完了者, 施錠確認, ...row } = stopToRow({ ...s, id: `${tag}_${i + 1}`, course: opened.course, order: i + 1, added: false }, date);
+        return row;
+      });
+      const filled = await runOps(user.code, [upsert(STOPS, rows), ...dayReads(date)]);
+      return response.status(200).json({ ...dayFrom(date, filled, opened.course), filledFrom: { date: last.date, count: rows.length } });
     }
     if (request.method !== 'POST') return fail(response, 405, 'GET か POST で呼び出してください。');
 

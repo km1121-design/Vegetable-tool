@@ -138,6 +138,23 @@ export function placeBook(stops, keyOf, limit = 500) {
 }
 
 /**
+ * 前回の配送先：そのコースの、date より前でいちばん新しい日のリスト（順番どおり）。
+ * 同じ曜日の日があればその中でいちばん新しい日、無ければ曜日を問わずいちばん新しい日。
+ * その日だけの急な追加（added）は入れない。
+ * stops: [{date, course, order, run, name, address, note, added}]、courseOf: 配送先 → コース名
+ * @returns {{ date: string, stops: object[] } | null}
+ */
+export function lastCourseList(stops, date, course, courseOf = (s) => s.course) {
+  const weekday = (d) => new Date(`${d}T00:00:00Z`).getUTCDay();
+  const mine = (stops ?? []).filter((s) => s?.name && s.date && s.date < date && !s.added && courseOf(s) === course);
+  if (!mine.length) return null;
+  const dates = [...new Set(mine.map((s) => s.date))].sort().reverse();
+  const from = dates.find((d) => weekday(d) === weekday(date)) ?? dates[0];
+  const list = mine.filter((s) => s.date === from).sort((a, b) => a.order - b.order);
+  return { date: from, stops: list.map((s) => ({ run: s.run ?? '', name: s.name, address: s.address ?? '', note: s.note ?? '' })) };
+}
+
+/**
  * 備考の無い配送先に、過去に取り込んだリストの備考を入れる（同じ店＝keyOf が同じ。いちばん新しい、空でない備考）。
  * 今回の PDF に備考があれば、そちらをそのまま使う。
  * @returns {{ stops: object[], filled: number }}
