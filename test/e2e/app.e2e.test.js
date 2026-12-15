@@ -231,3 +231,36 @@ test('1便・2便を別々の PDF で取り込める。ルート一括は便ご�
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('ホーム画面のアプリでは、LINE の窓は1つだけ開き、アプリに戻ったら閉じる（「LINEアプリを開いて続行」が残らないように）', async () => {
+  const { ctx, page, line, errors } = await open('2030-01-13', ['甲', '乙']);
+  // ホーム画面から開いたまね
+  await page.evaluate(() => Object.defineProperty(navigator, 'standalone', { value: true, configurable: true }));
+  page.removeAllListeners('popup');
+  const popups = [];
+  page.on('popup', (pg) => popups.push(pg));
+  await doneButtons(page).first().click();
+  await page.waitForTimeout(300);
+  assert.equal(popups.length, 1);
+  assert.equal(line.length, 1);
+  assert.ok(line[0].includes('甲'));
+  const flip = (state) => page.evaluate((s) => {
+    Object.defineProperty(document, 'visibilityState', { value: s, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+  // 開いた直後に戻ったまねでは閉じない
+  await flip('hidden');
+  await flip('visible');
+  await page.waitForTimeout(200);
+  assert.equal(popups[0].isClosed(), false);
+  // LINE で転送してから戻ったまね
+  await page.waitForTimeout(1500);
+  await flip('hidden');
+  await flip('visible');
+  await popups[0].waitForEvent('close', { timeout: 3000 }).catch(() => {});
+  assert.equal(popups[0].isClosed(), true);
+  await page.waitForFunction(() => !document.body.innerText.includes('送信中'));
+  assert.equal((await doneRows(page)).length, 1);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
