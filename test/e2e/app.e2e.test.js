@@ -264,3 +264,36 @@ test('ホーム画面のアプリでは、LINE の窓は1つだけ開き、ア�
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('スマホでは共有メニューで LINE に渡す（LINE のページは開かない）。「LINE の開き方」で前の開き方に戻せる', async () => {
+  const { ctx, page, line, errors } = await open('2030-01-21', []);
+  // 共有メニューのある端末のまね（開き直してから配送先を足す）
+  await page.addInitScript(() => { window.__shared = []; navigator.share = (d) => { window.__shared.push(d.text); return Promise.resolve(); }; });
+  await page.reload();
+  await page.waitForSelector('#app:not([hidden])');
+  await pickDate(page, '2030-01-21');
+  for (const name of ['甲', '乙']) {
+    await page.fill('#addName', name);
+    await page.fill('#addAddress', '東京都見本区1-1');
+    await page.click('#addBtn');
+    await page.waitForFunction((n) => [...document.querySelectorAll('.stop .name')].some((e) => e.textContent === n), name);
+  }
+  const popups = [];
+  page.removeAllListeners('popup');
+  page.on('popup', (pg) => popups.push(pg));
+  assert.equal(await page.locator('#lineModeRow').isVisible(), true);
+  await doneButtons(page).first().click();
+  await page.waitForFunction(() => window.__shared.length === 1);
+  assert.equal(await page.evaluate(() => window.__shared[0]), '甲　1/2');
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1 && !document.body.innerText.includes('送信中'));
+  assert.equal(popups.length, 0);
+  assert.equal(line.length, 0);
+  // 前の開き方に戻すと、LINE のページを開く
+  await page.selectOption('#lineMode', 'link');
+  await doneButtons(page).first().click();
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => window.__shared.length), 1);
+  assert.equal(line.length, 1);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
