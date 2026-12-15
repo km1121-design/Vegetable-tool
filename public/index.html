@@ -327,7 +327,8 @@
     try {
       // コースを選んでいないときは、この端末で最後に選んだコースにその日のリストがあれば、サーバーがそちらを開く
       const mine = storage.get(courseKey());
-      const q = new URLSearchParams({ date, ...(wantCourse ? { course: wantCourse } : mine ? { prefer: mine } : {}) });
+      // fill：開いたコースにその日のリストが無ければ、サーバーが前回の配送先を入れる
+      const q = new URLSearchParams({ date, fill: '1', ...(wantCourse ? { course: wantCourse } : mine ? { prefer: mine } : {}) });
       const data = await api(`day?${q}`);
       if (ticket !== dayLoads) return; // 途中で日付やコースを変えた
       // 読んでいる間に完了などを送った：この読み込みは古いので使わない（送った分の返事が新しい画面を持ってくる）
@@ -338,7 +339,10 @@
       const y = window.scrollY;
       showDay(data);
       if (early) window.scrollTo(0, y); else if (fromStart) restoreScroll(data);
-      if ($('dayMsg').textContent === '最新の内容を確かめています…' || $('dayMsg').textContent === '読み込んでいます…') say('dayMsg', '');
+      if (data.filledFrom) {
+        const [, m, d] = data.filledFrom.date.split('-').map(Number);
+        say('dayMsg', `前回（${m}月${d}日）の配送先 ${data.filledFrom.count}件を入れました。その日の配送リスト（PDF・写真）を読み込むと、置き換わります。`);
+      } else if ($('dayMsg').textContent === '最新の内容を確かめています…' || $('dayMsg').textContent === '読み込んでいます…') say('dayMsg', '');
     } catch (error) {
       if (ticket !== dayLoads) return;
       say('dayMsg', early ? `前に見た内容を出しています（${error.message}）` : error.message, true);
