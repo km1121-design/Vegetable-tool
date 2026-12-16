@@ -134,7 +134,7 @@
 
   <div id="app" hidden>
     <p><span id="who"></span> <button class="plain" id="logout">ログアウト</button> ／ <a href="/manual.html" style="color:var(--accent)">使い方</a></p>
-    <p class="muted" id="lineModeRow" hidden><label>LINE の開き方：<select id="lineMode"><option value="share">共有メニューから送る</option><option value="link">前の開き方（LINE のページを通る）</option></select></label></p>
+    <p class="muted" id="lineModeRow" hidden><label>LINE の開き方：<select id="lineMode"><option value="link">LINE をすぐ開く</option><option value="share">共有メニューから送る</option></select></label></p>
 
     <section>
       <div class="row">
@@ -802,16 +802,16 @@
   // 「LINEアプリを開いて続行して下さい。」のページが後ろに残るので、アプリに戻ったら閉じる
   let lineWin = null;
   let lineOpenedAt = 0;
-  // スマホでは、LINE のページ（line.me）を通らずに、スマホの共有メニューから LINE に渡す。
-  // ページを通ると、端末によって「LINEアプリを開いて続行して下さい。」の画面が残るため。
-  // 合わない端末は「LINE の開き方」で前の開き方に戻せる（その端末だけ）
+  // ふつうは LINE をすぐ開く（line.me。LINE の転送の画面になる）。
+  // 端末によって「LINEアプリを開いて続行して下さい。」の画面が残るときは、「LINE の開き方」で
+  // 共有メニューから送る形に変えられる（その端末だけ）
   const LINE_MODE_KEY = 'enishi-line-mode';
   const canShare = typeof navigator.share === 'function' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-  const shareMode = () => canShare && storage.get(LINE_MODE_KEY) !== 'link';
+  const shareMode = () => canShare && storage.get(LINE_MODE_KEY) === 'share';
   if (canShare) {
     $('lineModeRow').hidden = false;
     $('lineMode').value = shareMode() ? 'share' : 'link';
-    $('lineMode').onchange = () => storage.set(LINE_MODE_KEY, $('lineMode').value === 'link' ? 'link' : null);
+    $('lineMode').onchange = () => storage.set(LINE_MODE_KEY, $('lineMode').value === 'share' ? 'share' : null);
   }
   document.addEventListener('click', (event) => {
     const a = event.target.closest?.('a[href^="https://line.me/"]');
