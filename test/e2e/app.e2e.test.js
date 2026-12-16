@@ -265,7 +265,7 @@ test('ホーム画面のアプリでは、LINE の窓は1つだけ開き、ア�
   await ctx.close();
 });
 
-test('スマホでは共有メニューで LINE に渡す（LINE のページは開かない）。「LINE の開き方」で前の開き方に戻せる', async () => {
+test('「LINE の開き方」で共有メニューを選ぶと、共有メニューで LINE に渡す（LINE のページは開かない）。戻すと LINE をすぐ開く', async () => {
   const { ctx, page, line, errors } = await open('2030-01-21', []);
   // 共有メニューのある端末のまね（開き直してから配送先を足す）
   await page.addInitScript(() => { window.__shared = []; navigator.share = (d) => { window.__shared.push(d.text); return Promise.resolve(); }; });
@@ -282,6 +282,9 @@ test('スマホでは共有メニューで LINE に渡す（LINE のページは
   page.removeAllListeners('popup');
   page.on('popup', (pg) => popups.push(pg));
   assert.equal(await page.locator('#lineModeRow').isVisible(), true);
+  // ふつうは LINE をすぐ開く。「共有メニューから送る」を選んだスマホだけ共有メニュー
+  assert.equal(await page.inputValue('#lineMode'), 'link');
+  await page.selectOption('#lineMode', 'share');
   await doneButtons(page).first().click();
   await page.waitForFunction(() => window.__shared.length === 1);
   assert.equal(await page.evaluate(() => window.__shared[0]), '甲　1/2');
