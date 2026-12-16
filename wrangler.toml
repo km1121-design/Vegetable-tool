@@ -13,5 +13,15 @@ binding = "ASSETS"
 # /api/ は必ず worker.js で受ける（静的ファイルより先に）
 run_worker_first = ["/api/*"]
 
+# 保存先のデータベース（Durable Object。中は SQLite）。worker.js の Store。
+# 切り替えは管理者が画面の「保存先」から行う。切り替えるまでは、これまでどおりシートに直接書く
+[[durable_objects.bindings]]
+name = "STORE"
+class_name = "Store"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Store"]
+
 # PR などのブランチのプレビュー（npx wrangler preview）に要る。中身は空でよい
 [previews]

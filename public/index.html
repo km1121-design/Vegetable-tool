@@ -190,6 +190,20 @@
       <p class="total" id="payTotal"></p>
       <table><thead><tr><th>日付</th><th id="nameHead" hidden>名前</th><th>コース</th><th>件数</th><th>出発</th><th>終了</th></tr></thead><tbody id="payList"></tbody></table>
     </section>
+
+    <section id="storeBox" hidden>
+      <h2>保存先（管理者）</h2>
+      <p id="storeNow">確かめています…</p>
+      <p class="muted" id="storeInfo"></p>
+      <p>
+        <button id="storeToDb" hidden>データベースに切り替える</button>
+        <button class="plain" id="storePull" hidden>シートから取り込み直す</button>
+        <button class="plain" id="storeRetry" hidden>写せなかった記録を写し直す</button>
+        <button class="plain" id="storeToSheet" hidden>シートに戻す</button>
+      </p>
+      <p class="muted">データベースにすると、完了などの記録が速くなります。シートにはこれまでどおり自動で写ります（少し遅れて）。データベースの間にシートを手で直したときは「シートから取り込み直す」を押してください。切り替えは、配送していない時間に。</p>
+      <p class="msg" id="storeMsg"></p>
+    </section>
   </div>
   <div id="editor" hidden role="dialog" aria-modal="true" aria-labelledby="editorTitle">
     <div class="sheet">
@@ -258,6 +272,8 @@
     $('app').hidden = false;
     $('who').textContent = `${name} さん`;
     $('allBtn').hidden = !admin;
+    $('storeBox').hidden = !admin;
+    if (admin) loadStore();
     if (!$('date').value) $('date').value = today();
     if (!$('month').value) $('month').value = today().slice(0, 7);
     // 配送先を先に。日当の表はそのあとで（シートへの呼び出しを重ねない）
@@ -1538,6 +1554,51 @@
     } catch (error) {
       $('payTotal').textContent = error.message;
     }
+  }
+
+  /* ---------- 保存先（管理者だけ。権限はサーバーとデータベースでも確かめる） ---------- */
+  const STORE_ASK = {
+    toDb: 'シートの内容を読み込んで、保存先をデータベースに切り替えます。切り替えの間（数秒〜1分ほど）は、ほかの人の操作が待たされます。よろしいですか？',
+    toSheet: '保存先をシートに戻します（シートへ写し終えてから戻します）。よろしいですか？',
+    pull: 'シートの内容で、データベースを入れ替えます。シートを手で直したあとに使います。よろしいですか？',
+    retry: '写せなかった記録を、管理者の名前でシートへ写し直します。よろしいですか？',
+  };
+  function showStore(data) {
+    const db = data.mode === 'db';
+    $('storeNow').textContent = !data.available ? 'いまの保存先：シート（この環境ではデータベースを使えません）'
+      : db ? 'いまの保存先：データベース（シートへは自動で写します）' : 'いまの保存先：シート';
+    const at = data.mirrorAt ? new Date(data.mirrorAt + 9 * 3600e3).toISOString().slice(5, 16).replace('T', ' ').replace('-', '/') : '';
+    $('storeInfo').textContent = !db ? '' : [
+      `シートへ写すのを待っている記録：${data.waiting}件`,
+      data.parked ? `写せなかった記録：${data.parked}件（止めた利用コードの分など）` : '',
+      at ? `最後に写した時刻：${at}` : '',
+      data.waiting && data.mirrorErr ? `写せない理由：${data.mirrorErr}` : '',
+    ].filter(Boolean).join('／');
+    $('storeToDb').hidden = !data.available || db;
+    $('storePull').hidden = !db;
+    $('storeToSheet').hidden = !db;
+    $('storeRetry').hidden = !db || !data.parked;
+  }
+  async function loadStore() {
+    try { showStore(await api('store')); } catch (error) { $('storeNow').textContent = `保存先を確かめられませんでした（${error.message}）`; }
+  }
+  for (const [id, what] of [['storeToDb', 'toDb'], ['storeToSheet', 'toSheet'], ['storePull', 'pull'], ['storeRetry', 'retry']]) {
+    $(id).onclick = async () => {
+      if (!confirm(STORE_ASK[what])) return;
+      const buttons = ['storeToDb', 'storeToSheet', 'storePull', 'storeRetry'].map($);
+      buttons.forEach((b) => { b.disabled = true; });
+      say('storeMsg', '切り替えています…（このまま待ってください）');
+      try {
+        showStore(await api('store', { method: 'POST', body: { do: what } }));
+        say('storeMsg', '終わりました。');
+        loadDay();
+      } catch (error) {
+        say('storeMsg', `できませんでした：${error.message}`, true);
+        loadStore();
+      } finally {
+        buttons.forEach((b) => { b.disabled = false; });
+      }
+    };
   }
 
   $('allBtn').onclick = () => {

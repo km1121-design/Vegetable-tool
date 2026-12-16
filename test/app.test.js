@@ -7,7 +7,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { TOKEN, loadAppsScript, call } from './sheet-harness.js';
+import { TOKEN, DB_MODE, loadAppsScript, call } from './sheet-harness.js';
+
+// シートの呼び出しの回数・スクリプトの版は、シートに直接書く形だけの話（データベースが正のときは裏で写す）
+const sheetOnly = { skip: DB_MODE };
 
 process.env.APPS_SCRIPT_URL = 'https://script.example/exec';
 process.env.APPS_SCRIPT_TOKEN = TOKEN;
@@ -334,7 +337,7 @@ test('写真：注意点に足すとドライブのフォルダに入り、次�
   assert.equal((await call(day, { token: suzuki, body: { action: 'photoDelete', date: '2026-11-24', name: '見本商店 一号店', id: first.photos[0] } })).status, 404);
 });
 
-test('写真：何枚かまとめて1回で送れる。シートとの往復は2回。上限を超えた分はドライブに残さない', async () => {
+test('写真：何枚かまとめて1回で送れる。シートとの往復は2回。上限を超えた分はドライブに残さない', sheetOnly, async () => {
   const { tab, drive } = loadAppsScript(USERS);
   const yamada = await signIn('1111');
   const date = '2026-11-24';
@@ -441,7 +444,7 @@ test('写真：形の違うもの・大きすぎるもの・フォルダの外�
   assert.equal((await call(photo, { token: yamada, method: 'GET', url: '/api/photo?id=bad' })).status, 400);
 });
 
-test('シートのスクリプトが古いと、貼り直しを頼む文を返す', async () => {
+test('シートのスクリプトが古いと、貼り直しを頼む文を返す', sheetOnly, async () => {
   const { context } = loadAppsScript(USERS);
   const yamada = await signIn('1111');
   const real = context.doPost;
@@ -1281,7 +1284,7 @@ test('後から届いた完了（送り待ち）は、押した時刻で記録�
   }
 });
 
-test('完了などはシートを1回だけ呼ぶ（コードの確かめは読み書きの中で）。止めたコードは通らない・管理者の確かめはシートで', async () => {
+test('完了などはシートを1回だけ呼ぶ（コードの確かめは読み書きの中で）。止めたコードは通らない・管理者の確かめはシートで', sheetOnly, async () => {
   const { tab } = loadAppsScript(USERS);
   const token = await signIn('1111');
   const date = '2026-11-24';

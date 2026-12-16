@@ -67,17 +67,20 @@ async function callOnce(body) {
     };
   }
 
-  if (!data?.ok) {
-    if (data?.error === 'token') throw { status: 500, code: 'not_configured', message: '合言葉が一致しません。APPS_SCRIPT_TOKEN を確認してください。' };
-    if (data?.error === 'user') throw { status: 401, code: 'unauthorized', message: 'このコードは使えません。' };
-    if (data?.error === 'notfound') throw { status: 404, code: 'not_found', message: 'その配送先が見つかりません。画面を読み込み直してください。' };
-    if (data?.error === 'nostart') throw { status: 409, code: 'no_start', message: '先に「出発」を押してください。' };
-    if (data?.error === 'date') throw { status: 400, code: 'invalid', message: '日付が正しくありません。' };
-    if (data?.error === 'action') throw { status: 502, code: 'script_outdated', message: 'シートのスクリプトが古いため、この操作ができません。管理者にスクリプトの貼り直しを頼んでください。' };
-    if (data?.error === 'admin') throw { status: 403, code: 'forbidden', message: '管理者だけが使えます。' };
-    // シート側で起きたエラーの文（長い英数字は伏せる）
-    const detail = String(data?.error ?? '').replace(/[A-Za-z0-9_-]{24,}/g, '***').slice(0, 200);
-    throw { status: 502, code: 'server', message: 'シートでの処理に失敗しました。', detail };
-  }
+  if (!data?.ok) throw scriptFailure(data?.error);
   return data;
+}
+
+/** シートのスクリプト（と、同じ決まりで動くデータベース）が返すエラーの印 → 画面に返す形。 */
+export function scriptFailure(error) {
+  if (error === 'token') return { status: 500, code: 'not_configured', message: '合言葉が一致しません。APPS_SCRIPT_TOKEN を確認してください。' };
+  if (error === 'user') return { status: 401, code: 'unauthorized', message: 'このコードは使えません。' };
+  if (error === 'notfound') return { status: 404, code: 'not_found', message: 'その配送先が見つかりません。画面を読み込み直してください。' };
+  if (error === 'nostart') return { status: 409, code: 'no_start', message: '先に「出発」を押してください。' };
+  if (error === 'date') return { status: 400, code: 'invalid', message: '日付が正しくありません。' };
+  if (error === 'action') return { status: 502, code: 'script_outdated', message: 'シートのスクリプトが古いため、この操作ができません。管理者にスクリプトの貼り直しを頼んでください。' };
+  if (error === 'admin') return { status: 403, code: 'forbidden', message: '管理者だけが使えます。' };
+  // シート側で起きたエラーの文（長い英数字は伏せる）
+  const detail = String(error ?? '').replace(/[A-Za-z0-9_-]{24,}/g, '***').slice(0, 200);
+  return { status: 502, code: 'server', message: 'シートでの処理に失敗しました。', detail };
 }
