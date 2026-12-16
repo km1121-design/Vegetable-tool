@@ -304,14 +304,16 @@ test('「LINE の開き方」で共有メニューを選ぶと、共有メニュ
 test('送信中のままでも完了を取り消せる（返事が来ないだけでシートに届いていた完了も戻る）。開き直しても未完のまま', async () => {
   const { ctx, page, errors } = await open('2030-01-22', ['甲', '乙']);
   // シートには届くが、返事が画面に戻ってこないまね
+  let sent = 0;
   await page.route('**/api/day', async (r) => {
     if (!(r.request().postData() || '').includes('doneMany')) return r.continue();
-    await r.fetch().catch(() => {});
+    sent += 1;
+    if (sent > 1) return r.continue();
+    await r.fetch().catch(() => {}); // 1回目：シートには届くが、返事は返さない
   });
   await doneButtons(page).first().click();
   await page.waitForFunction(() => document.body.innerText.includes('送信中'));
   await page.waitForTimeout(1200);
-  await page.unroute('**/api/day');
   // たたまれた行をひらいて、取り消す
   await page.locator('.stop .fold').first().click();
   const cancel = page.getByText('送信中…（取り消す）', { exact: true });
