@@ -13,8 +13,9 @@ import nittou from '../../api/nittou.js';
 import photo from '../../api/photo.js';
 import eta from '../../api/eta.js';
 import ocr from '../../api/ocr.js';
+import store from '../../api/store.js';
 
-const ROUTES = { health, login, day, nittou, photo, eta, ocr };
+const ROUTES = { health, login, day, nittou, photo, eta, ocr, store };
 
 const json = (status, data, headers = {}) => new Response(JSON.stringify(data), {
   status,

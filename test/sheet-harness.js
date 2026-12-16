@@ -5,6 +5,47 @@
 
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { DatabaseSync } from 'node:sqlite';
+import { StoreCore } from '../src/storage/storeCore.js';
+
+/**
+ * 保存先のデータベース（本番は Durable Object の SQLite）を、node の SQLite の上で動かす。
+ * sync: true のとき、書き込みのたびにその場でシートへ写す（試験でシートの中身を確かめられるように）。
+ */
+export function makeStore({ sync = true, ...options } = {}) {
+  const db = new DatabaseSync(':memory:');
+  const scheduled = [];
+  const jobs = [];
+  const core = new StoreCore({
+    sql: (query, ...params) => {
+      const st = db.prepare(query);
+      if (/^\s*(SELECT|WITH)/i.test(query)) return st.all(...params);
+      st.run(...params);
+      return [];
+    },
+    tx: (fn) => {
+      db.exec('BEGIN');
+      try { fn(); db.exec('COMMIT'); } catch (error) { db.exec('ROLLBACK'); throw error; }
+    },
+    schedule: (ms) => scheduled.push(ms),
+    background: (promise) => jobs.push(promise),
+    ...options,
+  });
+  const store = async (body) => {
+    try {
+      const data = await core.handle(body);
+      if (sync) { await Promise.all(jobs.splice(0)); await core.flush(); }
+      return data;
+    } catch (error) {
+      if (error instanceof Error) return { error: { status: 500, code: 'server', message: '保存に失敗しました。', detail: error.message } };
+      return { error };
+    }
+  };
+  return { core, store, scheduled, jobs, db };
+}
+
+/** ENISHI_STORE=db のとき、通し試験をデータベースが正の形で動かす（シートへはその場で写す）。 */
+export const DB_MODE = process.env.ENISHI_STORE === 'db';
 
 export const TOKEN = 'test-shared-secret-123';
 
@@ -80,7 +121,18 @@ export function loadAppsScript(users, { url = process.env.APPS_SCRIPT_URL, token
     const text = options.method === 'POST' ? context.doPost({ postData: { contents: options.body } }) : context.doGet();
     return { status: 200, text: async () => text };
   };
-  return { sheets, context, drive, props, tab: (n) => book.getSheetByName(n) };
+  delete globalThis.__enishiStore;
+  let db = null;
+  if (DB_MODE) {
+    db = makeStore({ strictUsers: true, sheetTabFreshMs: 0 });
+    db.core.setMeta('mode', 'db');
+    // 「コース」タブはシートが正（本番は数分おきに裏で読み直す）。試験ではシートを直した直後に読むので、毎回読み直す
+    globalThis.__enishiStore = async (body) => {
+      if (body.action === 'run' && body.ops.some((op) => op.tab === 'コース')) await db.core.pull(body.code, ['コース']).catch(() => {});
+      return db.store(body);
+    };
+  }
+  return { sheets, context, drive, props, db, tab: (n) => book.getSheetByName(n) };
 }
 
 /** ドライブの模擬。フォルダとファイルを持ち、getParents でフォルダを返す。 */

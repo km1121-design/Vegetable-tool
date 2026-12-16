@@ -37,7 +37,7 @@ async function pickDate(page, date) {
 }
 
 /** ログインして、その日（date）に配送先 names を足した画面を返す。 */
-async function open(date, names = []) {
+async function open(date, names = [], code = '1111') {
   const ctx = await browser.newContext({ ...devices['iPhone 13'], locale: 'ja-JP', serviceWorkers: 'block' });
   // LINE は開かずに、開こうとした URL だけ覚える
   const line = [];
@@ -49,7 +49,7 @@ async function open(date, names = []) {
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('dialog', (d) => d.accept());
   await page.goto(BASE);
-  await page.fill('#code', '1111');
+  await page.fill('#code', code);
   await page.click('#loginBtn');
   await page.waitForSelector('#app:not([hidden])');
   await pickDate(page, date);
@@ -330,6 +330,38 @@ test('送信中のままでも完了を取り消せる（返事が来ないだ�
   await page.waitForTimeout(800);
   assert.equal(await doneButtons(page).count(), 2);
   assert.equal(await page.evaluate(() => localStorage.getItem('enishi-outbox')), null);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+// この試験は最後に置く（保存先を切り替えるので。終わりにシートへ戻す）
+test('保存先：管理者だけに出る。データベースに切り替えても完了でき、シートに戻せる', async () => {
+  const driver = await open('2030-01-23');
+  assert.equal(await driver.page.locator('#storeBox').isHidden(), true, '管理者でない人には出ない');
+  const denied = await driver.page.evaluate(async () => (await fetch('/api/store', { headers: { Authorization: `Bearer ${localStorage.getItem('enishi-token')}` } })).status);
+  assert.equal(denied, 403, '画面に出ないだけでなく、API でも断る');
+  await driver.ctx.close();
+
+  const { ctx, page, errors } = await open('2030-01-23', ['見本A', '見本B'], '9999');
+  await page.waitForFunction(() => document.querySelector('#storeNow').textContent === 'いまの保存先：シート');
+  await page.click('#storeToDb');
+  await page.waitForFunction(() => document.querySelector('#storeNow').textContent.includes('データベース'));
+  assert.equal(await page.locator('#storeToDb').isHidden(), true);
+  assert.equal(await page.locator('#storePull').isVisible(), true);
+  // 読み込んだ配送先がそのまま出て、完了できる
+  await page.waitForFunction(() => document.querySelectorAll('.stop .name').length === 2);
+  await doneButtons(page).first().click();
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1 && !document.body.innerText.includes('送信中'));
+  const health = await page.evaluate(async () => (await fetch('/api/health')).json());
+  assert.equal(health.store.mode, 'db');
+  // シートに戻す（写し終えてから戻る）。完了は残っている
+  await page.click('#storeToSheet');
+  await page.waitForFunction(() => document.querySelector('#storeNow').textContent === 'いまの保存先：シート');
+  await page.reload();
+  await page.waitForSelector('#app:not([hidden])');
+  await pickDate(page, '2030-01-23');
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1);
+  assert.equal(await doneButtons(page).count(), 1);
   assert.deepEqual(errors, []);
   await ctx.close();
 });
