@@ -300,3 +300,34 @@ test('「LINE の開き方」で共有メニューを選ぶと、共有メニュ
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('送信中のままでも完了を取り消せる（返事が来ないだけでシートに届いていた完了も戻る）。開き直しても未完のまま', async () => {
+  const { ctx, page, errors } = await open('2030-01-22', ['甲', '乙']);
+  // シートには届くが、返事が画面に戻ってこないまね
+  await page.route('**/api/day', async (r) => {
+    if (!(r.request().postData() || '').includes('doneMany')) return r.continue();
+    await r.fetch().catch(() => {});
+  });
+  await doneButtons(page).first().click();
+  await page.waitForFunction(() => document.body.innerText.includes('送信中'));
+  await page.waitForTimeout(1200);
+  await page.unroute('**/api/day');
+  // たたまれた行をひらいて、取り消す
+  await page.locator('.stop .fold').first().click();
+  const cancel = page.getByText('送信中…（取り消す）', { exact: true });
+  await cancel.waitFor();
+  assert.equal(await cancel.isEnabled(), true);
+  await cancel.click();
+  await page.waitForFunction(() => !document.body.innerText.includes('送信中') && document.querySelectorAll('.stop .fold').length === 0, null, { timeout: 10000 });
+  assert.equal(await doneButtons(page).count(), 2);
+  assert.match(await page.locator('#dayMsg').textContent(), /完了を取り消しました/);
+  // 開き直しても未完のまま（送り待ちにも残っていない）
+  await page.reload();
+  await page.waitForSelector('#app:not([hidden])');
+  await pickDate(page, '2030-01-22');
+  await page.waitForTimeout(800);
+  assert.equal(await doneButtons(page).count(), 2);
+  assert.equal(await page.evaluate(() => localStorage.getItem('enishi-outbox')), null);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});

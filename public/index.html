@@ -477,8 +477,9 @@
         box.append(lockBox);
       }
       // 未完了は「完了 → LINE」（押すと記録して、LINE に「店名　3/8」を入れて開く）。完了済みは取り消し
+      // 送信中でも、完了は取り消せる（間違えて押したとき・電波が弱くて送れないままのとき）
       const doneBtn = pendingDone.has(s.id)
-        ? el('button', { className: 'sub', disabled: true, textContent: '送信中…' })
+        ? el('button', { className: 'sub', disabled: !p.done, textContent: p.done ? '送信中…（取り消す）' : '送信中…' })
         : s.doneAt
           ? el('button', { className: 'sub', textContent: `完了 ${s.doneAt}（戻す）` })
           : el('a', { className: 'btn good', href: lineUrl(doneReport(s)), target: '_blank', rel: 'noopener', textContent: '完了 → LINE' });
@@ -492,6 +493,7 @@
       }
       setDoneGate();
       doneBtn.onclick = (event) => {
+        if (pendingDone.has(s.id)) { if (pendingDone.get(s.id).done) cancelPending(s); return; }
         if (needsLock()) {
           event.preventDefault();
           lockBox?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -503,6 +505,8 @@
         markDone(s, doneBtn);
       };
       box.append(el('div', { className: 'acts' }, el('a', { className: 'btn', href: s.mapUrl, target: '_blank', rel: 'noopener', textContent: '道案内' }), doneBtn));
+      // 何度か送ってもまだ届いていないとき：理由を出す（知らせてもらうときの手がかり）
+      if (p?.tries) box.append(el('p', { className: 'muted', textContent: `まだ送れていません（${p.tries}回試しました：${p.err || '理由不明'}）。電波のよいところで自動で送り直します。` }));
       // 時間指定に遅れそうなとき：着く予定の時刻を入れて LINE で知らせる
       if (s.deadline && !s.doneAt && !pendingDone.has(s.id)) box.append(lateRow(s, data.date));
       return box;
@@ -959,6 +963,10 @@
     dayWrites += 1;
     entry.ids.forEach((id) => pendingDone.set(id, entry));
     const run = doneChain.then(async () => {
+      // 送る番が来るまでに取り消された分は送らない（一部だけ取り消されたら、残りだけ送る）
+      const cur = readOutbox().find((o) => o.k === entry.k);
+      if (!cur) { entry.ids.forEach((id) => { if (pendingDone.get(id) === entry) pendingDone.delete(id); }); return null; }
+      entry.ids = cur.ids;
       const ctrl = new AbortController();
       inFlight.set(entry.k, { ctrl, at: Date.now() });
       try {
@@ -968,7 +976,14 @@
       } catch (error) {
         // 電波など（返事が無い）なら送り待ちに残す。サーバーが断ったときは消す
         if (error.status) writeOutbox(readOutbox().filter((o) => o.k !== entry.k));
-        else error.queued = true;
+        else if (!readOutbox().some((o) => o.k === entry.k)) error.cancelled = true; // 送っている途中で取り消された
+        else {
+          error.queued = true;
+          // 何回試して、なぜ送れなかったかを残す（画面に出す）
+          entry.tries = (entry.tries || 0) + 1;
+          entry.err = navigator.onLine === false ? '電波がありません' : error.name === 'AbortError' ? '返事が来ません（時間切れ）' : String(error.message || error.name || '').slice(0, 60);
+          writeOutbox(readOutbox().map((o) => (o.k === entry.k ? { ...o, tries: entry.tries, err: entry.err } : o)));
+        }
         throw error;
       } finally {
         inFlight.delete(entry.k);
@@ -984,7 +999,7 @@
     writeOutbox([...readOutbox(), entry]);
     try {
       const data = await pushDone(entry);
-      return day && data.date === day.date && data.course === day.course ? data : null;
+      return data && day && data.date === day.date && data.course === day.course ? data : null;
     } catch (error) {
       if (error.queued) {
         // 送り待ちに残っている：画面では押した時刻で完了（送信中）のまま
@@ -996,6 +1011,31 @@
       throw error;
     }
   }
+  /**
+   * 送信中の完了を取り消す。まだ送っていなければ送り待ちから外し、送っている途中なら止める。
+   * 返事が無いだけでシートには届いていることがあるので、そのあと「取り消し」も送る。
+   */
+  async function cancelPending(stop) {
+    if (!confirm(`「${stop.name}」の完了を取り消しますか？`)) return;
+    const hit = (o) => o.done && o.ids.includes(stop.id);
+    const list = readOutbox();
+    for (const o of list.filter(hit)) if (o.ids.length === 1) inFlightAbort.add(o.k);
+    writeOutbox(list.filter((o) => !(hit(o) && o.ids.length === 1)).map((o) => (hit(o) ? { ...o, ids: o.ids.filter((id) => id !== stop.id) } : o)));
+    for (const k of inFlightAbort) { inFlight.get(k)?.ctrl.abort(); inFlightAbort.delete(k); }
+    pendingDone.delete(stop.id);
+    picked.delete(stop.id);
+    try {
+      const sending = sendDone({ ids: [stop.id], done: false });
+      setTimeout(() => { if (day) showDay(day, { keep: true }); }, 0);
+      const data = await sending;
+      if (data) { showDay(data); noteEnd(data); }
+      if (!pendingDone.has(stop.id)) say('dayMsg', `「${stop.name}」の完了を取り消しました。LINE で送った報告は、LINE のほうで取り消してください。`);
+    } catch (error) {
+      if (day) showDay(day, { keep: true });
+      say('dayMsg', `${error.message}（「${stop.name}」の取り消しは記録されていません。もう一度押してください）`, true);
+    }
+  }
+  const inFlightAbort = new Set();
   /** 送り待ちの完了を送り直す（開いたとき・前に戻ったとき・電波が戻ったとき）。 */
   let flushing = false;
   let hiddenAt = 0;
@@ -1224,6 +1264,7 @@
       lockChecked.delete(stop.id);
       if (data) { showDay(data); noteEnd(data); }
     } catch (error) {
+      if (error.cancelled) return; // 送信中に自分で取り消した（取り消しのほうが画面を直す）
       button.disabled = false;
       button.removeAttribute('aria-disabled');
       button.style.pointerEvents = '';
