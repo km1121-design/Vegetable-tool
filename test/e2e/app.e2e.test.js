@@ -428,3 +428,26 @@ test('保存先：管理者だけに出る。データベースに切り替え�
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('完了のあと10秒だけ「取り消す」が出る。押すと確認なしで未完に戻る。10秒たつと消える', async () => {
+  const { ctx, page, errors } = await open('2030-02-05', ['甲', '乙']);
+  const dialogs = [];
+  page.on('dialog', (d) => dialogs.push(d.message()));
+  await doneButtons(page).first().click();
+  await page.waitForSelector('#undoOneBar:not([hidden])');
+  assert.match(await page.locator('#undoOneBar').textContent(), /「甲」を完了にしました[\s\S]*10秒以内に/);
+  await page.waitForTimeout(600); // 送り終わってからの取り消しも試す
+  await page.click('#undoOneBtn');
+  // 取り消しの送信が終わると、2件とも「完了 → LINE」に戻る
+  await page.waitForFunction(() => [...document.querySelectorAll('.stop a.btn')].filter((e) => e.textContent === '完了 → LINE').length === 2, null, { timeout: 10000 });
+  assert.equal(await page.locator('#undoOneBar').isHidden(), true);
+  assert.equal(await doneButtons(page).count(), 2);
+  assert.deepEqual(dialogs, [], '確認を出さない');
+  // もう一度完了にして、10秒待つとバーが消える（完了はそのまま）
+  await doneButtons(page).first().click();
+  await page.waitForSelector('#undoOneBar:not([hidden])');
+  await page.waitForSelector('#undoOneBar[hidden]', { state: 'attached', timeout: 13000 });
+  assert.equal(await page.locator('.stop .fold').count(), 1);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
