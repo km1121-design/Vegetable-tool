@@ -106,6 +106,12 @@
   #bulkBar > a { flex: 1; text-align: center; }
   #bulkBar > #bulkUndo, #bulkBar > #bulkRemove { flex: 1; }
   main { padding-bottom: 96px; }
+  /* 完了のあと10秒だけ出す「取り消す」（違う店を押したときにすぐ戻せるように） */
+  #undoOneBar { position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); z-index: 11; max-width: 624px; margin: 0 auto;
+    display: flex; gap: 10px; align-items: center; background: #1f2328; color: #fff; border-radius: 12px; padding: 10px 12px; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+  #undoOneBar .txt { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+  #undoOneBar small { display: block; color: #c9d1d9; font-size: 12px; }
+  #undoOneBar button { margin: 0; background: #fff; color: #1f2328; font-weight: 700; min-height: 44px; white-space: nowrap; }
   a.btn { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); text-decoration: none; }
   .back { margin-top: 8px; padding: 12px; border: 2px solid var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--accent) 7%, var(--card)); display: grid; gap: 8px; }
   .back .big { margin: 0; }
@@ -219,6 +225,10 @@
     <span class="cap" id="viewerCap"></span>
     <img id="viewerImg" alt="注意点の写真">
     <div class="row"><button id="viewerDelete" class="sub">この写真を消す</button><button id="viewerClose">閉じる</button></div>
+  </div>
+  <div id="undoOneBar" role="status" hidden>
+    <div class="txt"><span id="undoOneText"></span><small id="undoOneLeft"></small></div>
+    <button type="button" id="undoOneBtn">取り消す</button>
   </div>
   <div id="bulkBar" hidden>
     <a id="bulkDone" class="btn good" href="https://line.me/R/share" target="_blank" rel="noopener">完了 → LINE</a>
@@ -934,14 +944,45 @@
   }
   /** 直前にまとめて完了にした配送先（「まとめて取り消す」で戻せる）。 */
   let lastBulk = [];
+  /*
+   * 完了のあと10秒だけ、画面の下に「取り消す」を出す（違う店を押したときにすぐ戻せるように）。
+   * LINE を開いている間（アプリが裏にあるとき）は数えない。押すと確認なしで取り消す。
+   */
+  const UNDO_SECONDS = 10;
+  let undoOne = null;
+  function showUndoOne(stop) {
+    clearInterval(undoOne?.timer);
+    undoOne = { stop, left: UNDO_SECONDS };
+    $('undoOneText').textContent = `「${stop.name}」を完了にしました`;
+    $('undoOneLeft').textContent = `間違えたときは、${UNDO_SECONDS}秒以内に`;
+    $('undoOneBar').hidden = false;
+    undoOne.timer = setInterval(() => {
+      if (document.hidden || !undoOne) return;
+      undoOne.left -= 1;
+      if (undoOne.left <= 0) hideUndoOne();
+      else $('undoOneLeft').textContent = `間違えたときは、${undoOne.left}秒以内に`;
+    }, 1000);
+  }
+  function hideUndoOne() {
+    clearInterval(undoOne?.timer);
+    undoOne = null;
+    $('undoOneBar').hidden = true;
+  }
+  $('undoOneBtn').onclick = () => {
+    if (!undoOne) return;
+    const { stop } = undoOne;
+    hideUndoOne();
+    if (pendingDone.has(stop.id)) cancelPending(stop, { ask: false });
+    else undoMany([stop.id], { ask: false });
+  };
   function showUndo(ids) {
     lastBulk = ids;
     $('undoRow').hidden = ids.length === 0;
     $('undoText').textContent = `${ids.length}件をまとめて完了にしました。`;
   }
   /** まとめて完了を戻す。 */
-  async function undoMany(ids) {
-    if (!ids.length || !confirm(`${ids.length}件の完了を取り消しますか？`)) return;
+  async function undoMany(ids, { ask = true } = {}) {
+    if (!ids.length || (ask && !confirm(`${ids.length}件の完了を取り消しますか？`))) return;
     ids.forEach((id) => picked.delete(id));
     showUndo([]);
     const sending = sendDone({ ids, done: false });
@@ -1051,8 +1092,8 @@
    * 送信中の完了を取り消す。まだ送っていなければ送り待ちから外し、送っている途中なら止める。
    * 返事が無いだけでシートには届いていることがあるので、そのあと「取り消し」も送る。
    */
-  async function cancelPending(stop) {
-    if (!confirm(`「${stop.name}」の完了を取り消しますか？`)) return;
+  async function cancelPending(stop, { ask = true } = {}) {
+    if (ask && !confirm(`「${stop.name}」の完了を取り消しますか？`)) return;
     const hit = (o) => o.done && o.ids.includes(stop.id);
     const list = readOutbox();
     for (const o of list.filter(hit)) if (o.ids.length === 1) inFlightAbort.add(o.k);
@@ -1300,6 +1341,7 @@
     const marking = !stop.doneAt;
     try {
       const sending = sendDone({ ids: [stop.id], done: marking, lockedIds: marking && stop.lock && lockChecked.has(stop.id) ? [stop.id] : [] });
+      if (marking) showUndoOne(stop);
       // 返事を待たずに、押した時刻で完了として出す（描き直しは LINE を開いたあと）
       setTimeout(() => { if (day) showDay(day, { keep: true }); }, 0);
       const data = await sending;
@@ -1311,6 +1353,7 @@
       button.removeAttribute('aria-disabled');
       button.style.pointerEvents = '';
       if (button.tagName === 'A') { button.className = 'btn good'; button.textContent = '完了 → LINE'; }
+      if (undoOne?.stop.id === stop.id) hideUndoOne();
       if (day) showDay(day, { keep: true });
       say('dayMsg', `${error.message}（「${stop.name}」の完了は記録されていません。もう一度押してください）`, true);
     }
@@ -1639,7 +1682,7 @@
   // コースを替えると、その日のそのコースのリストを開く（ほかの人が別のコースを走っていても混ざらない）
   $('course').onchange = () => {
     lastSaved = null; $('pdfOrderBtn').hidden = true;
-    picked.clear(); lockChecked.clear(); openDone.clear(); showUndo([]); say('payMsg', '');
+    picked.clear(); lockChecked.clear(); openDone.clear(); showUndo([]); hideUndoOne(); say('payMsg', '');
     wantCourse = $('course').value; storage.set(courseKey(), wantCourse); loadDay();
     if (pdfItems) showPreview(pdfItems).catch((error) => say('pdfMsg', error.message, true)); };
   $('logout').onclick = () => {
