@@ -328,11 +328,14 @@
     } catch {}
   }
   let dayLoads = 0;
-  async function loadDay({ fromStart = false } = {}) {
+  async function loadDay({ fromStart = false, quiet = false } = {}) {
     const ticket = ++dayLoads;
     const date = $('date').value;
-    const early = cachedDay(date, wantCourse);
-    if (early) {
+    // quiet：完了を送ったあとの確かめ直し。画面の知らせには触らず、黙って最新にする
+    const early = quiet ? null : cachedDay(date, wantCourse);
+    if (quiet) {
+      // 何も出さない
+    } else if (early) {
       showDay(early, { keep: true });
       if (fromStart) restoreScroll(early);
       say('dayMsg', '最新の内容を確かめています…');
@@ -347,20 +350,24 @@
       const q = new URLSearchParams({ date, fill: '1', ...(wantCourse ? { course: wantCourse } : mine ? { prefer: mine } : {}) });
       const data = await api(`day?${q}`);
       if (ticket !== dayLoads) return; // 途中で日付やコースを変えた
-      // 読んでいる間に完了などを送った：この読み込みは古いので使わない（送った分の返事が新しい画面を持ってくる）
-      if (dayWrites !== writesAtStart || (pendingDone.size && data.stops.some((s) => pendingDone.has(s.id)))) {
+      // 読んでいる間に完了などを送った：この読み込みは古いかもしれないので使わず、送信が落ち着いてから読み直す
+      // （前は「送った分の返事が新しい画面を持ってくる」に任せていたが、その返事が届かないと古い画面のまま残った）
+      if (sendsOpen > 0 || dayWrites !== writesAtStart) {
         if ($('dayMsg').textContent === '最新の内容を確かめています…' || $('dayMsg').textContent === '読み込んでいます…') say('dayMsg', '');
+        if (sendsOpen > 0) wantFresh = true; else loadDay({ quiet: true });
         return;
       }
       const y = window.scrollY;
+      // まだ送れていない完了（送り待ち）は、showDay が「完了（送信中）」として重ねて出す
       showDay(data);
-      if (early) window.scrollTo(0, y); else if (fromStart) restoreScroll(data);
+      if (quiet) window.scrollTo(0, y); else if (early) window.scrollTo(0, y); else if (fromStart) restoreScroll(data);
+      if (quiet) return;
       if (data.filledFrom) {
         const [, m, d] = data.filledFrom.date.split('-').map(Number);
         say('dayMsg', `前回（${m}月${d}日）の配送先 ${data.filledFrom.count}件を入れました。その日の配送リスト（PDF・写真）を読み込むと、置き換わります。`);
       } else if ($('dayMsg').textContent === '最新の内容を確かめています…' || $('dayMsg').textContent === '読み込んでいます…') say('dayMsg', '');
     } catch (error) {
-      if (ticket !== dayLoads) return;
+      if (ticket !== dayLoads || quiet) return;
       say('dayMsg', early ? `前に見た内容を出しています（${error.message}）` : error.message, true);
     }
   }
@@ -975,8 +982,14 @@
   let dayWrites = 0;
   // 送っている途中の完了（k → 止めるための印と、送り始めた時刻）
   const inFlight = new Map();
+  // 送っている途中（順番待ちも含む）の数と、「送信が落ち着いたら画面を読み直す」の印
+  let sendsOpen = 0;
+  let wantFresh = false;
+  /** この返事なら「断られた」＝送り直しても通らない（400・403・404）。それ以外（混雑・一時的な失敗・ログイン切れ）は送り待ちに残す。 */
+  const refused = (error) => [400, 403, 404].includes(error.status);
   function pushDone(entry) {
     dayWrites += 1;
+    sendsOpen += 1;
     entry.ids.forEach((id) => pendingDone.set(id, entry));
     const run = doneChain.then(async () => {
       // 送る番が来るまでに取り消された分は送らない（一部だけ取り消されたら、残りだけ送る）
@@ -987,17 +1000,19 @@
       inFlight.set(entry.k, { ctrl, at: Date.now() });
       try {
         const data = await api('day', { method: 'POST', keepalive: true, timeout: 15000, signal: ctrl.signal, body: { action: 'doneMany', date: entry.date, course: entry.course, ids: entry.ids, done: entry.done, lockedIds: entry.lockedIds, at: entry.at } });
+        // 返事の中身が途中で切れて読めなかった：記録できたか分からないので、送り待ちに残して送り直す（同じ内容を2回送っても同じ結果）
+        if (!Array.isArray(data?.stops)) throw new Error('返事を読めませんでした');
         writeOutbox(readOutbox().filter((o) => o.k !== entry.k));
         return data;
       } catch (error) {
-        // 電波など（返事が無い）なら送り待ちに残す。サーバーが断ったときは消す
-        if (error.status) writeOutbox(readOutbox().filter((o) => o.k !== entry.k));
+        // 断られたとき（その店がもう無い など）だけ消す。電波・混雑・一時的な失敗は送り待ちに残して送り直す
+        if (refused(error)) { writeOutbox(readOutbox().filter((o) => o.k !== entry.k)); wantFresh = true; }
         else if (!readOutbox().some((o) => o.k === entry.k)) error.cancelled = true; // 送っている途中で取り消された
         else {
           error.queued = true;
           // 何回試して、なぜ送れなかったかを残す（画面に出す）
           entry.tries = (entry.tries || 0) + 1;
-          entry.err = navigator.onLine === false ? '電波がありません' : error.name === 'AbortError' ? '返事が来ません（時間切れ）' : String(error.message || error.name || '').slice(0, 60);
+          entry.err = navigator.onLine === false ? '電波がありません' : error.name === 'AbortError' ? '返事が来ません（時間切れ）' : `${error.status ? `サーバーの返事 ${error.status}：` : ''}${String(error.message || error.name || '').slice(0, 60)}`;
           writeOutbox(readOutbox().map((o) => (o.k === entry.k ? { ...o, tries: entry.tries, err: entry.err } : o)));
         }
         throw error;
@@ -1006,7 +1021,11 @@
         entry.ids.forEach((id) => pendingDone.delete(id));
       }
     });
-    doneChain = run.catch(() => {});
+    doneChain = run.catch(() => {}).then(() => {
+      sendsOpen -= 1;
+      // 送信が落ち着いたとき、最新の画面を持っていなければ読み直す（古い画面のまま「未完に戻った」ように見せない）
+      if (!sendsOpen && wantFresh) { wantFresh = false; setTimeout(() => loadDay({ quiet: true }), 0); }
+    });
     return run;
   }
   /** 完了・取り消しを送る。いま開いている日のものなら、返ってきた画面を返す（別の日なら null）。 */
@@ -1015,6 +1034,7 @@
     writeOutbox([...readOutbox(), entry]);
     try {
       const data = await pushDone(entry);
+      if (!data) wantFresh = true; // 送る前に取り消された など：新しい画面が来ないので、落ち着いたら読み直す
       return data && day && data.date === day.date && data.course === day.course ? data : null;
     } catch (error) {
       if (error.queued) {
@@ -1070,8 +1090,12 @@
     if (!waiting.length) return;
     flushing = true;
     let last = null;
+    let lost = '';
     for (const entry of waiting) {
-      try { last = await pushDone(entry); } catch (error) { if (error.queued) { entry.ids.forEach((id) => pendingDone.set(id, entry)); break; } }
+      try { last = await pushDone(entry) || last; } catch (error) {
+        if (error.queued) { entry.ids.forEach((id) => pendingDone.set(id, entry)); break; }
+        if (!error.cancelled) lost = error.message;
+      }
     }
     flushing = false;
     if (readOutbox().length) retryLater(); else retryWait = 5000;
@@ -1080,6 +1104,8 @@
       noteEnd(last);
       say('dayMsg', '送れていなかった完了を記録しました。');
     } else if (day) showDay(day, { keep: true });
+    // 断られて記録できなかった分は、黙って未完に戻さず知らせる（画面は読み直す）
+    if (lost) { say('dayMsg', `記録できなかった完了があります（${lost}）。未完に戻った店は、もう一度「完了」を押してください。`, true); }
   }
   /** まだ送れていない完了（前に開いたときの分も）を、画面では完了（送信中）として出す。 */
   function markWaiting() {

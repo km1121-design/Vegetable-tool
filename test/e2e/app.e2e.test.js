@@ -334,6 +334,69 @@ test('送信中のままでも完了を取り消せる（返事が来ないだ�
   await ctx.close();
 });
 
+test('シートが一時的に失敗しても（502）、完了は捨てずに自動で送り直す。押し直さなくてよい', async () => {
+  const { ctx, page, errors } = await open('2030-01-24', ['見本A', '見本B']);
+  let failed = 0;
+  await page.route('**/api/day', async (r) => {
+    if (!(r.request().postData() || '').includes('doneMany') || failed >= 1) return r.continue();
+    failed += 1;
+    return r.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ code: 'script_unavailable', error: 'シートに届きませんでした。' }) });
+  });
+  await doneButtons(page).first().click();
+  // 失敗しても「完了（送信中）」のまま。少し待つと自動で送り直して、完了になる
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1 && !document.body.innerText.includes('送信中'), null, { timeout: 15000 });
+  assert.equal(failed, 1);
+  assert.equal(await doneButtons(page).count(), 1, '未完に戻っていない');
+  assert.equal(await page.evaluate(() => localStorage.getItem('enishi-outbox')), null);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('完了の返事が途中で切れても、画面が古いまま「未完に戻る」ことはない（送り直して最新になる）', async () => {
+  const { ctx, page, errors } = await open('2030-01-25', ['見本A', '見本B']);
+  let cut = 0;
+  await page.route('**/api/day', async (r) => {
+    if (!(r.request().postData() || '').includes('doneMany') || cut >= 1) return r.continue();
+    cut += 1;
+    await r.fetch().catch(() => {}); // シートには届く
+    return r.fulfill({ status: 200, contentType: 'application/json', body: '{"date":"2030-01' }); // 返事は途中で切れる
+  });
+  await doneButtons(page).first().click();
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1 && !document.body.innerText.includes('送信中'), null, { timeout: 15000 });
+  // もう1件押しても、1件目は完了のまま
+  await doneButtons(page).first().click();
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 2 && !document.body.innerText.includes('送信中'), null, { timeout: 15000 });
+  assert.equal(await doneButtons(page).count(), 0);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('開き直したとき：前に見た古い画面のあと、送り待ちがあっても最新の内容に変わる（ほかで付いた完了が未完に見えない）', async () => {
+  const { ctx, page, errors } = await open('2030-01-26', ['見本A', '見本B', '見本C']);
+  // 見本A を完了（画面は最新）。そのあと「古い画面の控え」に戻し、見本B の完了を送り待ちに置いて、開き直す
+  await doneButtons(page).first().click();
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1 && !document.body.innerText.includes('送信中'));
+  await page.evaluate(() => {
+    const c = JSON.parse(localStorage.getItem('enishi-day-cache'));
+    const b = c.data.stops.find((s) => s.name === '見本B');
+    for (const s of c.data.stops) { s.doneAt = ''; s.doneBy = ''; }
+    localStorage.setItem('enishi-day-cache', JSON.stringify(c));
+    const user = JSON.parse(localStorage.getItem('enishi-user')).name;
+    // 送り待ち：シートが断る（もう無い店の ID）ものを1つ。前はこれで古い画面のまま残った
+    localStorage.setItem('enishi-outbox', JSON.stringify([{ k: 'old-1', user, date: c.data.date, course: c.data.course, ids: ['smissing00000001'], done: true, lockedIds: [], at: '09:00' }]));
+    return b.id;
+  });
+  await page.reload();
+  await page.waitForSelector('#app:not([hidden])');
+  await pickDate(page, '2030-01-26');
+  // 見本A はシートでは完了：古い控えでは未完だが、最新に変わる
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1 && !document.body.innerText.includes('送信中'), null, { timeout: 15000 });
+  assert.equal(await doneButtons(page).count(), 2);
+  assert.equal(await page.evaluate(() => localStorage.getItem('enishi-outbox')), null);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 // この試験は最後に置く（保存先を切り替えるので。終わりにシートへ戻す）
 test('保存先：管理者だけに出る。データベースに切り替えても完了でき、シートに戻せる', async () => {
   const driver = await open('2030-01-23');
