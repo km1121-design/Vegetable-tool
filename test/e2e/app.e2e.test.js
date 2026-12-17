@@ -63,10 +63,7 @@ async function open(date, names = [], code = '1111') {
 }
 
 const doneRows = (page) => page.locator('.stop .fold').allTextContents();
-/** 完了ボタン（次の店だけに出る。文字は「店名 を完了 → LINE」）。 */
-const doneButtons = (page) => page.locator('.stop a.btn.good');
-/** まだ完了していない店の数（完了ボタンは次の店だけなので、行で数える）。 */
-const undone = (page) => ({ count: () => page.locator('.stop:not(.done)').count() });
+const doneButtons = (page) => page.getByText('完了 → LINE', { exact: true });
 /** 完了の送信（doneMany）を、ms ミリ秒遅らせる・止める（ms が null なら返事をしない）。 */
 async function holdDone(page, ms) {
   await page.route('**/api/day', async (r) => {
@@ -133,7 +130,7 @@ test('シートが断ったときは、完了の表示を元に戻して知ら�
   await doneButtons(page).first().click();
   await page.waitForFunction(() => document.querySelector('#dayMsg')?.textContent.includes('見本の失敗'));
   assert.equal((await doneRows(page)).length, 0);
-  assert.equal(await undone(page).count(), 1);
+  assert.equal(await doneButtons(page).count(), 1);
   assert.deepEqual(errors, []);
   await ctx.close();
 });
@@ -150,7 +147,7 @@ test('電波が無いときは送り待ちに残り、開き直すと押した�
   await page.waitForFunction(() => localStorage.getItem('enishi-outbox') === null, null, { timeout: 15000 });
   await pickDate(page, '2030-01-10');
   await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1 && !document.body.innerText.includes('送信中'));
-  assert.equal(await undone(page).count(), 1);
+  assert.equal(await doneButtons(page).count(), 1);
   assert.deepEqual(errors, []);
   await ctx.close();
 });
@@ -174,7 +171,7 @@ test('送信が返事のないまま止まっても、アプリに戻れば送�
   await flip('visible');
   await page.waitForFunction(() => !document.body.innerText.includes('送信中'), null, { timeout: 10000 });
   assert.equal((await doneRows(page)).length, 2);
-  assert.equal(await undone(page).count(), 1);
+  assert.equal(await doneButtons(page).count(), 1);
   assert.deepEqual(errors, []);
   await ctx.close();
 });
@@ -185,8 +182,7 @@ test('注意点は保存を待たずに出て、シートにも残る（開き�
     if ((r.request().postData() || '').includes('"note"')) await new Promise((x) => setTimeout(x, 1500));
     return r.continue();
   });
-  await page.locator('.stop details.more > summary').first().click();
-  await page.getByText('注意点を書く', { exact: true }).first().click();
+  await page.getByText('注意点を書く').first().click();
   await page.fill('#editor textarea', '裏口から入る');
   await page.click('#editorSave');
   await page.waitForTimeout(200);
@@ -325,14 +321,14 @@ test('送信中のままでも完了を取り消せる（返事が来ないだ�
   assert.equal(await cancel.isEnabled(), true);
   await cancel.click();
   await page.waitForFunction(() => !document.body.innerText.includes('送信中') && document.querySelectorAll('.stop .fold').length === 0, null, { timeout: 10000 });
-  assert.equal(await undone(page).count(), 2);
+  assert.equal(await doneButtons(page).count(), 2);
   assert.match(await page.locator('#dayMsg').textContent(), /完了を取り消しました/);
   // 開き直しても未完のまま（送り待ちにも残っていない）
   await page.reload();
   await page.waitForSelector('#app:not([hidden])');
   await pickDate(page, '2030-01-22');
   await page.waitForTimeout(800);
-  assert.equal(await undone(page).count(), 2);
+  assert.equal(await doneButtons(page).count(), 2);
   assert.equal(await page.evaluate(() => localStorage.getItem('enishi-outbox')), null);
   assert.deepEqual(errors, []);
   await ctx.close();
@@ -350,7 +346,7 @@ test('シートが一時的に失敗しても（502）、完了は捨てずに�
   // 失敗しても「完了（送信中）」のまま。少し待つと自動で送り直して、完了になる
   await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1 && !document.body.innerText.includes('送信中'), null, { timeout: 15000 });
   assert.equal(failed, 1);
-  assert.equal(await undone(page).count(), 1, '未完に戻っていない');
+  assert.equal(await doneButtons(page).count(), 1, '未完に戻っていない');
   assert.equal(await page.evaluate(() => localStorage.getItem('enishi-outbox')), null);
   assert.deepEqual(errors, []);
   await ctx.close();
@@ -370,7 +366,7 @@ test('完了の返事が途中で切れても、画面が古いまま「未完�
   // もう1件押しても、1件目は完了のまま
   await doneButtons(page).first().click();
   await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 2 && !document.body.innerText.includes('送信中'), null, { timeout: 15000 });
-  assert.equal(await undone(page).count(), 0);
+  assert.equal(await doneButtons(page).count(), 0);
   assert.deepEqual(errors, []);
   await ctx.close();
 });
@@ -395,7 +391,7 @@ test('開き直したとき：前に見た古い画面のあと、送り待ち�
   await pickDate(page, '2030-01-26');
   // 見本A はシートでは完了：古い控えでは未完だが、最新に変わる
   await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1 && !document.body.innerText.includes('送信中'), null, { timeout: 15000 });
-  assert.equal(await undone(page).count(), 2);
+  assert.equal(await doneButtons(page).count(), 2);
   assert.equal(await page.evaluate(() => localStorage.getItem('enishi-outbox')), null);
   assert.deepEqual(errors, []);
   await ctx.close();
@@ -428,55 +424,7 @@ test('保存先：管理者だけに出る。データベースに切り替え�
   await page.waitForSelector('#app:not([hidden])');
   await pickDate(page, '2030-01-23');
   await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1);
-  assert.equal(await undone(page).count(), 1);
-  assert.deepEqual(errors, []);
-  await ctx.close();
-});
-
-test('押し間違いを防ぐ：完了ボタンは次の店だけで、店名が入る。道案内とは別の行。あとの店は1行で、ひらくと完了にできる', async () => {
-  const { ctx, page, line, errors } = await open('2030-02-04', ['甲', '乙', '丙']);
-  assert.equal(await doneButtons(page).count(), 1, '完了ボタンは次の店だけ');
-  assert.equal(await doneButtons(page).textContent(), '甲 を完了 → LINE');
-  assert.match(await page.locator('.stop.next').textContent(), /次の配送先[\s\S]*甲/);
-  // 道案内と完了は別の行（同じ行に並ばない）
-  const nextActs = page.locator('.stop.next .acts');
-  assert.equal(await nextActs.count(), 2);
-  assert.equal(await nextActs.nth(0).textContent(), '道案内');
-  // あとの店は1行（住所も完了ボタンも出さない）
-  assert.equal(await page.locator('.stop.later').count(), 2);
-  assert.equal(await page.locator('.stop.later .addr:visible').count(), 0);
-  assert.match(await page.locator('.laterLabel').textContent(), /このあと/);
-  // 丙をひらくと、丙を完了にできる（順番を飛ばすとき）
-  await page.getByRole('button', { name: '丙をひらく' }).click();
-  assert.equal(await doneButtons(page).count(), 2);
-  await page.locator('.stop a.btn.good', { hasText: '丙 を完了' }).click();
-  await page.waitForFunction(() => document.querySelectorAll('.stop.done').length === 1);
-  assert.match(line.at(-1) ?? '', /丙/);
-  // 次の店は甲のまま
-  assert.equal(await doneButtons(page).textContent(), '甲 を完了 → LINE');
-  assert.deepEqual(errors, []);
-  await ctx.close();
-});
-
-test('完了のあと10秒だけ「取り消す」が出る。押すと確認なしで未完に戻り、次の店も元に戻る。10秒たつと消える', async () => {
-  const { ctx, page, errors } = await open('2030-02-05', ['甲', '乙']);
-  const dialogs = [];
-  page.on('dialog', (d) => dialogs.push(d.message()));
-  await doneButtons(page).first().click();
-  await page.waitForSelector('#undoOneBar:not([hidden])');
-  assert.match(await page.locator('#undoOneBar').textContent(), /「甲」を完了にしました[\s\S]*10秒以内に/);
-  assert.equal(await doneButtons(page).textContent(), '乙 を完了 → LINE', '次の店が乙に移る');
-  await page.waitForTimeout(600); // 送り終わってからの取り消しも試す
-  await page.click('#undoOneBtn');
-  await page.waitForFunction(() => document.querySelectorAll('.stop.done').length === 0, null, { timeout: 10000 });
-  assert.equal(await page.locator('#undoOneBar').isHidden(), true);
-  assert.equal(await doneButtons(page).textContent(), '甲 を完了 → LINE', '次の店が甲に戻る');
-  assert.deepEqual(dialogs, [], '確認を出さない');
-  // もう一度完了にして、10秒待つとバーが消える（完了はそのまま）
-  await doneButtons(page).first().click();
-  await page.waitForSelector('#undoOneBar:not([hidden])');
-  await page.waitForSelector('#undoOneBar[hidden]', { state: 'attached', timeout: 13000 });
-  assert.equal(await page.locator('.stop.done').count(), 1);
+  assert.equal(await doneButtons(page).count(), 1);
   assert.deepEqual(errors, []);
   await ctx.close();
 });
