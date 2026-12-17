@@ -185,7 +185,8 @@ test('注意点は保存を待たずに出て、シートにも残る（開き�
     if ((r.request().postData() || '').includes('"note"')) await new Promise((x) => setTimeout(x, 1500));
     return r.continue();
   });
-  await page.getByText('注意点を書く').first().click();
+  await page.locator('.stop details.more > summary').first().click();
+  await page.getByText('注意点を書く', { exact: true }).first().click();
   await page.fill('#editor textarea', '裏口から入る');
   await page.click('#editorSave');
   await page.waitForTimeout(200);
