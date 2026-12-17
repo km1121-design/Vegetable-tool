@@ -107,11 +107,16 @@
   #bulkBar > #bulkUndo, #bulkBar > #bulkRemove { flex: 1; }
   main { padding-bottom: 96px; }
   /* 押し間違いを防ぐ：次に行く店だけ大きく出す。完了ボタンには店名を入れ、道案内とは離す */
-  .stop.next { border: 2px solid var(--accent); border-radius: 12px; padding: 12px; margin: 8px 0; background: var(--card); }
+  .stop.next { border: 2px solid var(--accent); border-radius: 12px; padding: 8px 10px; margin: 6px 0; background: var(--card); }
   .stop.next + .stop { border-top: 0; }
-  .nextLabel { font-size: 13px; font-weight: 700; color: var(--muted); margin: 0 0 6px; }
-  .stop .acts.finish { margin-top: 14px; }
-  .stop .acts.finish > a.btn { padding: 14px 12px; font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+  .nextLabel { font-size: 12px; font-weight: 700; color: var(--accent); margin: 0 0 2px; }
+  .stop .acts.finish { margin-top: 8px; }
+  .stop .acts.finish > a.btn { padding: 11px 10px; font-weight: 700; overflow-wrap: anywhere; }
+  /* 注意点を書く・写真・順番などは、ふだんはたたむ */
+  details.more { margin: 6px 0 0 2.5em; }
+  details.more > summary { cursor: pointer; font-size: 13px; color: var(--accent); padding: 6px 0; list-style: none; }
+  details.more > summary::-webkit-details-marker { display: none; }
+  details.more .noteActs { margin-left: 0; }
   .stop.later { padding: 8px 6px 8px 0; }
   button.peek { display: block; margin: 2px 0 0 2.5em; padding: 2px 0; font-size: 13px; }
   .laterLabel { margin: 14px 0 2px; }
@@ -579,7 +584,11 @@
       // 時間指定に遅れそうなとき：着く予定の時刻を入れて LINE で知らせる
       if (s.deadline && !s.doneAt && !pendingDone.has(s.id)) box.append(lateRow(s, data.date));
       // 注意点を書く・写真・順番などは下にまとめる（道案内と完了を、店名と注意点のすぐ下に出す）
-      box.append(...box.querySelectorAll(':scope > .noteActs'));
+      // ふだんはたたむ（枠を小さくする）。開いたかどうかは描き直しても覚えておく
+      const more = el('details', { className: 'more', open: openMore.has(s.id) },
+        el('summary', { textContent: '注意点を書く・写真・順番など ▾' }), ...box.querySelectorAll(':scope > .noteActs'));
+      more.ontoggle = () => { if (more.open) openMore.add(s.id); else openMore.delete(s.id); };
+      box.append(more);
       return box;
     }
     renderDepart();
@@ -956,6 +965,8 @@
   const openDone = new Set();
   /** ひらいた「あとの店」（順番を飛ばして完了にするとき）。 */
   const openLater = new Set();
+  /** 「注意点を書く・写真・順番など」を開いた店。 */
+  const openMore = new Set();
   /** 「施錠した」にチェックした（まだ完了にしていない）鍵のある店の ID。 */
   const lockChecked = new Set();
   /** 選んだうち、施錠の確認がまだの鍵のある店。 */
@@ -1725,7 +1736,7 @@
   // コースを替えると、その日のそのコースのリストを開く（ほかの人が別のコースを走っていても混ざらない）
   $('course').onchange = () => {
     lastSaved = null; $('pdfOrderBtn').hidden = true;
-    picked.clear(); lockChecked.clear(); openDone.clear(); openLater.clear(); showUndo([]); hideUndoOne(); say('payMsg', '');
+    picked.clear(); lockChecked.clear(); openDone.clear(); openLater.clear(); openMore.clear(); showUndo([]); hideUndoOne(); say('payMsg', '');
     wantCourse = $('course').value; storage.set(courseKey(), wantCourse); loadDay();
     if (pdfItems) showPreview(pdfItems).catch((error) => say('pdfMsg', error.message, true)); };
   $('logout').onclick = () => {
