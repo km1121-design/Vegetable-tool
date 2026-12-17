@@ -106,6 +106,21 @@
   #bulkBar > a { flex: 1; text-align: center; }
   #bulkBar > #bulkUndo, #bulkBar > #bulkRemove { flex: 1; }
   main { padding-bottom: 96px; }
+  /* 押し間違いを防ぐ：次に行く店だけ大きく出す。完了ボタンには店名を入れ、道案内とは離す */
+  .stop.next { border: 2px solid var(--accent); border-radius: 12px; padding: 12px; margin: 8px 0; background: var(--card); }
+  .stop.next + .stop { border-top: 0; }
+  .nextLabel { font-size: 13px; font-weight: 700; color: var(--muted); margin: 0 0 6px; }
+  .stop .acts.finish { margin-top: 14px; }
+  .stop .acts.finish > a.btn { padding: 14px 12px; font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+  .stop.later { padding: 8px 6px 8px 0; }
+  button.peek { display: block; margin: 2px 0 0 2.5em; padding: 2px 0; font-size: 13px; }
+  .laterLabel { margin: 14px 0 2px; }
+  /* 完了のあと10秒だけ出す「取り消す」 */
+  #undoOneBar { position: fixed; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); z-index: 11; max-width: 624px; margin: 0 auto;
+    display: flex; gap: 10px; align-items: center; background: #1f2328; color: #fff; border-radius: 12px; padding: 10px 12px; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+  #undoOneBar .txt { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+  #undoOneBar small { display: block; color: #c9d1d9; font-size: 12px; }
+  #undoOneBar button { margin: 0; background: #fff; color: #1f2328; font-weight: 700; min-height: 44px; white-space: nowrap; }
   a.btn { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); text-decoration: none; }
   .back { margin-top: 8px; padding: 12px; border: 2px solid var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--accent) 7%, var(--card)); display: grid; gap: 8px; }
   .back .big { margin: 0; }
@@ -219,6 +234,10 @@
     <span class="cap" id="viewerCap"></span>
     <img id="viewerImg" alt="注意点の写真">
     <div class="row"><button id="viewerDelete" class="sub">この写真を消す</button><button id="viewerClose">閉じる</button></div>
+  </div>
+  <div id="undoOneBar" role="status" hidden>
+    <div class="txt"><span id="undoOneText"></span><small id="undoOneLeft"></small></div>
+    <button type="button" id="undoOneBtn">取り消す</button>
   </div>
   <div id="bulkBar" hidden>
     <a id="bulkDone" class="btn good" href="https://line.me/R/share" target="_blank" rel="noopener">完了 → LINE</a>
@@ -389,7 +408,20 @@
     renderBack(data);
     renderRoutes(data);
 
-    $('stops').replaceChildren(...data.stops.map((s0) => {
+    // 押し間違いを防ぐ：まだ完了していない最初の店だけを大きく出し、完了ボタンを付ける。
+    // あとの店は1行（「ひらく」と完了にできる。順番を飛ばすとき）
+    const shown = (t) => (pendingDone.has(t.id) ? pendingDone.get(t.id).done : t.doneAt);
+    const nextId = data.stops.find((t) => !shown(t))?.id;
+    let laterLabeled = false;
+    $('stops').replaceChildren(...data.stops.flatMap((s0) => {
+      const box = stopBox(s0);
+      if (box.classList.contains('later') && !laterLabeled) {
+        laterLabeled = true;
+        return [el('p', { className: 'muted laterLabel', textContent: 'このあと（ひらくと完了にできます）' }), box];
+      }
+      return [box];
+    }));
+    function stopBox(s0) {
       // 送っている途中の完了は、押した時刻で先に完了として出す（取り消しなら未完了として出す）
       const p = pendingDone.get(s0.id);
       const s = p ? { ...s0, doneAt: p.done ? (s0.doneAt || p.at) : '', sending: true } : s0;
@@ -400,8 +432,10 @@
       // 時間指定（備考・注意点から読んだ締め切り）。今日で、締め切りの15分前を過ぎたら赤く
       if (s.deadline && !s.doneAt) head.append(el('span', { className: `tag due${isLateSoon(data.date, s.deadline) ? ' late' : ''}`, textContent: `⏰ ${s.deadline}まで` }));
       if (s.lock) head.append(el('span', { className: 'tag lock', textContent: s.lockAt ? `🔑 施錠 ${s.lockAt}` : '🔑 鍵' }));
-      const box = el('div', { className: `stop${s.doneAt ? ' done' : ''}${picked.has(s.id) ? ' picked' : ''}` }, head, el('div', { className: 'addr', textContent: s.address }));
+      const isNext = s.id === nextId;
+      const box = el('div', { className: `stop${s.doneAt ? ' done' : ''}${isNext ? ' next' : ''}${picked.has(s.id) ? ' picked' : ''}` }, head, el('div', { className: 'addr', textContent: s.address }));
       box.dataset.id = s.id;
+      if (isNext) box.prepend(el('p', { className: 'nextLabel', textContent: '次の配送先' }));
       // まとめて完了・取り消し：記録中でなければ「選ぶ」で選べる（未完了は完了に、完了済みは取り消しに）
       if (!pendingDone.has(s.id)) {
         const check = el('input', { type: 'checkbox', checked: picked.has(s.id) });
@@ -421,6 +455,15 @@
         fold.onclick = () => { if (open) openDone.delete(s.id); else openDone.add(s.id); showDay(day); };
         box.append(fold);
         if (!open) { box.classList.add('folded'); box.querySelector('.addr').hidden = true; return box; }
+      } else if (!isNext) {
+        // あとの店：ふだんは1行。ひらくと、次の店と同じように完了にできる
+        const open = openLater.has(s.id);
+        const peek = el('button', { type: 'button', className: 'plain peek', textContent: open ? 'たたむ ▴' : 'ひらく ▾' });
+        peek.setAttribute('aria-expanded', String(open));
+        peek.setAttribute('aria-label', `${s.name}を${open ? 'たたむ' : 'ひらく'}`);
+        peek.onclick = () => { if (open) openLater.delete(s.id); else openLater.add(s.id); showDay(day); };
+        box.append(peek);
+        if (!open) { box.classList.add('later'); box.querySelector('.addr').hidden = true; return box; }
       }
       if (s.note) box.append(el('div', { className: 'note', textContent: s.note }));
       if (s.caution || s.photos.length) {
@@ -505,13 +548,13 @@
         ? el('button', { className: 'sub', disabled: !p.done, textContent: p.done ? '送信中…（取り消す）' : '送信中…' })
         : s.doneAt
           ? el('button', { className: 'sub', textContent: `完了 ${s.doneAt}（戻す）` })
-          : el('a', { className: 'btn good', href: lineUrl(doneReport(s)), target: '_blank', rel: 'noopener', textContent: '完了 → LINE' });
+          : el('a', { className: 'btn good', href: lineUrl(doneReport(s)), target: '_blank', rel: 'noopener', textContent: doneLabel(s) });
       const needsLock = () => doneBtn.tagName === 'A' && s.lock && !lockChecked.has(s.id);
       function setDoneGate() {
         if (doneBtn.tagName !== 'A') return;
         const wait = needsLock();
         doneBtn.className = wait ? 'btn wait' : 'btn good';
-        doneBtn.textContent = wait ? '🔑 先に施錠確認' : '完了 → LINE';
+        doneBtn.textContent = wait ? '🔑 先に施錠確認' : doneLabel(s);
         if (wait) doneBtn.setAttribute('aria-disabled', 'true'); else doneBtn.removeAttribute('aria-disabled');
       }
       setDoneGate();
@@ -527,13 +570,18 @@
         if (doneBtn.tagName === 'A') doneBtn.href = lineUrl(doneReport(s));
         markDone(s, doneBtn);
       };
-      box.append(el('div', { className: 'acts' }, el('a', { className: 'btn', href: s.mapUrl, target: '_blank', rel: 'noopener', textContent: '道案内' }), doneBtn));
+      const mapBtn = el('a', { className: 'btn', href: s.mapUrl, target: '_blank', rel: 'noopener', textContent: '道案内' });
+      // 未完了の店：道案内と完了を別の行にして、押し間違えないように離す
+      if (doneBtn.tagName === 'A') box.append(el('div', { className: 'acts' }, mapBtn), el('div', { className: 'acts finish' }, doneBtn));
+      else box.append(el('div', { className: 'acts' }, mapBtn, doneBtn));
       // 何度か送ってもまだ届いていないとき：理由を出す（知らせてもらうときの手がかり）
       if (p?.tries) box.append(el('p', { className: 'muted', textContent: `まだ送れていません（${p.tries}回試しました：${p.err || '理由不明'}）。電波のよいところで自動で送り直します。` }));
       // 時間指定に遅れそうなとき：着く予定の時刻を入れて LINE で知らせる
       if (s.deadline && !s.doneAt && !pendingDone.has(s.id)) box.append(lateRow(s, data.date));
+      // 注意点を書く・写真・順番などは下にまとめる（道案内と完了を、店名と注意点のすぐ下に出す）
+      box.append(...box.querySelectorAll(':scope > .noteActs'));
       return box;
-    }));
+    }
     renderDepart();
     // 完了になった・消えた配送先は選んだものから外す
     for (const id of [...picked]) if (!data.stops.some((s) => s.id === id)) picked.delete(id);
@@ -906,6 +954,8 @@
   const picked = new Set();
   /** ひらいている完了済みの配送先の ID（完了した店はふだんたたむ）。 */
   const openDone = new Set();
+  /** ひらいた「あとの店」（順番を飛ばして完了にするとき）。 */
+  const openLater = new Set();
   /** 「施錠した」にチェックした（まだ完了にしていない）鍵のある店の ID。 */
   const lockChecked = new Set();
   /** 選んだうち、施錠の確認がまだの鍵のある店。 */
@@ -934,14 +984,47 @@
   }
   /** 直前にまとめて完了にした配送先（「まとめて取り消す」で戻せる）。 */
   let lastBulk = [];
+  /** 完了ボタンの文字：どの店を完了にするか分かるように店名を入れる。 */
+  const doneLabel = (s) => `${s.name} を完了 → LINE`;
+  /*
+   * 完了のあと10秒だけ、画面の下に「取り消す」を出す（違う店を押したときにすぐ戻せるように）。
+   * LINE を開いている間（アプリが裏にあるとき）は数えない。押すと確認なしで取り消す。
+   */
+  const UNDO_SECONDS = 10;
+  let undoOne = null;
+  function showUndoOne(stop) {
+    clearInterval(undoOne?.timer);
+    undoOne = { stop, left: UNDO_SECONDS };
+    $('undoOneText').textContent = `「${stop.name}」を完了にしました`;
+    $('undoOneLeft').textContent = `間違えたときは、${UNDO_SECONDS}秒以内に`;
+    $('undoOneBar').hidden = false;
+    undoOne.timer = setInterval(() => {
+      if (document.hidden || !undoOne) return;
+      undoOne.left -= 1;
+      if (undoOne.left <= 0) hideUndoOne();
+      else $('undoOneLeft').textContent = `間違えたときは、${undoOne.left}秒以内に`;
+    }, 1000);
+  }
+  function hideUndoOne() {
+    clearInterval(undoOne?.timer);
+    undoOne = null;
+    $('undoOneBar').hidden = true;
+  }
+  $('undoOneBtn').onclick = () => {
+    if (!undoOne) return;
+    const { stop } = undoOne;
+    hideUndoOne();
+    if (pendingDone.has(stop.id)) cancelPending(stop, { ask: false });
+    else undoMany([stop.id], { ask: false });
+  };
   function showUndo(ids) {
     lastBulk = ids;
     $('undoRow').hidden = ids.length === 0;
     $('undoText').textContent = `${ids.length}件をまとめて完了にしました。`;
   }
   /** まとめて完了を戻す。 */
-  async function undoMany(ids) {
-    if (!ids.length || !confirm(`${ids.length}件の完了を取り消しますか？`)) return;
+  async function undoMany(ids, { ask = true } = {}) {
+    if (!ids.length || (ask && !confirm(`${ids.length}件の完了を取り消しますか？`))) return;
     ids.forEach((id) => picked.delete(id));
     showUndo([]);
     const sending = sendDone({ ids, done: false });
@@ -1051,8 +1134,8 @@
    * 送信中の完了を取り消す。まだ送っていなければ送り待ちから外し、送っている途中なら止める。
    * 返事が無いだけでシートには届いていることがあるので、そのあと「取り消し」も送る。
    */
-  async function cancelPending(stop) {
-    if (!confirm(`「${stop.name}」の完了を取り消しますか？`)) return;
+  async function cancelPending(stop, { ask = true } = {}) {
+    if (ask && !confirm(`「${stop.name}」の完了を取り消しますか？`)) return;
     const hit = (o) => o.done && o.ids.includes(stop.id);
     const list = readOutbox();
     for (const o of list.filter(hit)) if (o.ids.length === 1) inFlightAbort.add(o.k);
@@ -1300,6 +1383,8 @@
     const marking = !stop.doneAt;
     try {
       const sending = sendDone({ ids: [stop.id], done: marking, lockedIds: marking && stop.lock && lockChecked.has(stop.id) ? [stop.id] : [] });
+      openLater.delete(stop.id);
+      if (marking) showUndoOne(stop);
       // 返事を待たずに、押した時刻で完了として出す（描き直しは LINE を開いたあと）
       setTimeout(() => { if (day) showDay(day, { keep: true }); }, 0);
       const data = await sending;
@@ -1310,7 +1395,8 @@
       button.disabled = false;
       button.removeAttribute('aria-disabled');
       button.style.pointerEvents = '';
-      if (button.tagName === 'A') { button.className = 'btn good'; button.textContent = '完了 → LINE'; }
+      if (button.tagName === 'A') { button.className = 'btn good'; button.textContent = doneLabel(stop); }
+      if (undoOne?.stop.id === stop.id) hideUndoOne();
       if (day) showDay(day, { keep: true });
       say('dayMsg', `${error.message}（「${stop.name}」の完了は記録されていません。もう一度押してください）`, true);
     }
@@ -1639,7 +1725,7 @@
   // コースを替えると、その日のそのコースのリストを開く（ほかの人が別のコースを走っていても混ざらない）
   $('course').onchange = () => {
     lastSaved = null; $('pdfOrderBtn').hidden = true;
-    picked.clear(); lockChecked.clear(); openDone.clear(); showUndo([]); say('payMsg', '');
+    picked.clear(); lockChecked.clear(); openDone.clear(); openLater.clear(); showUndo([]); hideUndoOne(); say('payMsg', '');
     wantCourse = $('course').value; storage.set(courseKey(), wantCourse); loadDay();
     if (pdfItems) showPreview(pdfItems).catch((error) => say('pdfMsg', error.message, true)); };
   $('logout').onclick = () => {
