@@ -213,7 +213,10 @@ export default async function handler(request, response) {
       const ran = pay.rows.filter((r) => isDate(r['日付']) && r['日付'] < date && book.has(r['コース'])).sort((a, b) => (a['日付'] < b['日付'] ? 1 : -1));
       const before = String((ran.find((r) => weekday(r['日付']) === weekday(date)) ?? ran[0])?.['コース'] ?? '');
       const usual = known(mine) || known(prefer) || before;
-      const want = request.query?.course || (listedHas(mine) ? mine : listedHas(prefer) ? prefer : usual);
+      // chosen=1：この端末で、この配送日を見ているときに自分で選んだコース。出発を押したコースより先に開く
+      // （出発のあとでコースを選び直したのに、開き直すと出発のコースに戻る、を防ぐ）
+      const chosen = request.query?.chosen === '1' ? known(prefer) : '';
+      const want = request.query?.course || chosen || (listedHas(mine) ? mine : listedHas(prefer) ? prefer : usual);
       const opened = dayFrom(date, results, want);
       // 前回の配送先を自動で入れる（fill=1）：開いたコースにその日のリストがまだ無いとき。
       // コースを自分で選んだときは今日から先の日、選ばずに開いたときは今日の「いつものコース」（出発を押した・この端末で最後に選んだ）だけ

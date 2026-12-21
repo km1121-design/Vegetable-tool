@@ -1475,6 +1475,9 @@ test('同じ日に2台が別のコース：端末が覚えていなくても、�
   assert.equal((await get(suzuki, '2026-12-01', `&prefer=${encodeURIComponent('日曜コース')}`)).data.course, '日曜コース');
   await call(nittou, { token: suzuki, body: { kind: 'start', date: '2026-12-01', course: 'コース表' } });
   assert.equal((await get(suzuki, '2026-12-01', `&prefer=${encodeURIComponent('日曜コース')}`)).data.course, 'コース表');
+  // 出発のあとで、この端末でその日にコースを選び直した（chosen=1）ときは、選んだコースが先
+  assert.equal((await get(suzuki, '2026-12-01', `&prefer=${encodeURIComponent('日曜コース')}&chosen=1`)).data.course, '日曜コース');
+  assert.equal((await get(suzuki, '2026-12-01', `&prefer=${encodeURIComponent('無いコース')}&chosen=1`)).data.course, 'コース表');
   // 走ったことのないアカウントは、これまでどおり（その日にリストのあるコース・曜日のコース）
   const sato = await signIn('2222').catch(() => null);
   if (sato) assert.equal((await get(sato, '2026-12-08')).data.course, 'コース表');
