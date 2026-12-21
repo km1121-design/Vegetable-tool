@@ -10,6 +10,7 @@
 import { requireUser } from '../src/auth/users.js';
 import { runOps, read } from '../src/storage/sheet.js';
 import { NOTES, noteFromRow } from '../src/domain/tables.js';
+import { failBody } from '../src/apiError.js';
 
 export default async function handler(request, response) {
   response.setHeader('Cache-Control', 'no-store');
@@ -30,10 +31,7 @@ export default async function handler(request, response) {
     return response.status(200).json({ mime: file.mime, data: file.data });
   } catch (error) {
     console.error('[photo]', error);
-    return response.status(error.status ?? 500).json({
-      code: error.code ?? 'server',
-      error: error.message ?? '写真を読めませんでした。',
-      ...(error.detail ? { detail: error.detail } : {}),
-    });
+    const failed = failBody(error, '写真を読めませんでした。');
+    return response.status(failed.status).json(failed.body);
   }
 }

@@ -262,14 +262,26 @@
     const ctrl = new AbortController();
     const timer = timeout ? setTimeout(() => ctrl.abort(), timeout) : 0;
     signal?.addEventListener('abort', () => ctrl.abort());
-    const res = await fetch(`/api/${path}`, {
+    const send = () => fetch(`/api/${path}`, {
       signal: ctrl.signal,
       method,
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: body ? JSON.stringify(body) : undefined,
       // LINE を開いてアプリが裏に回っても、送り切るように
       keepalive,
-    }).finally(() => clearTimeout(timer));
+    });
+    // 読むだけの呼び出し（開く・取り込みの確かめ）は、サーバーの一時的な失敗なら1回だけ自動でやり直す
+    const safe = method === 'GET' || (path === 'day' && body?.action === 'preview');
+    let res;
+    try {
+      res = await send();
+      if (safe && res.status >= 500) {
+        await new Promise((r) => setTimeout(r, 700));
+        res = await send();
+      }
+    } finally {
+      clearTimeout(timer);
+    }
     const data = await res.json().catch(() => ({}));
     const fail = (message) => Object.assign(new Error(message), { status: res.status });
     if (res.status === 401 && path !== 'login') { logout(); throw fail(data.error || 'もう一度ログインしてください。'); }
@@ -305,6 +317,8 @@
 
   /** 選んだコース（空なら、その日のリストのあるコース・曜日のコースをサーバーが選ぶ）。 */
   let wantCourse = '';
+  /** いま操作するコース。一覧がまだ出ていないとき（読み込み中・読み込みに失敗したとき）は、選んだコース、なければ最後に選んだコース。 */
+  const curCourse = () => $('course').value || wantCourse || storage.get(courseKey()) || '';
   /** アカウントごとに、最後に選んだコースを端末に覚える（同じ日に別のコースが走っても、開くのは自分のコース）。 */
   const courseKey = () => `enishi-course:${JSON.parse(storage.get(USER_KEY) || '{}').name || ''}`;
   /*
@@ -1424,7 +1438,7 @@
   /** 読み取った PDF の中身と、取り違えの確かめを出す（コースを選び替えたときも出し直す）。 */
   async function showPreview(src) {
     {
-      const data = await api('day', { method: 'POST', body: { action: 'preview', ...src, date: $('date').value, course: $('course').value, run: $('importRun').value } });
+      const data = await api('day', { method: 'POST', body: { action: 'preview', ...src, date: $('date').value, course: curCourse(), run: $('importRun').value } });
       pdfItems = src;
       const fromPhoto = Boolean(src.rows);
       lastPreview = data;
@@ -1438,7 +1452,7 @@
       const noteOf = (s) => (s.notePast ? ` ／ 前回の備考：${s.note.replace(/\n/g, ' ')}` : fromPhoto && s.note ? ` ／ ${s.note.replace(/\n/g, ' ')}` : '');
       $('previewList').replaceChildren(...data.stops.map((s) => el('li', {}, el('span', { textContent: `${s.order}. ${s.run ? `[${s.run}] ` : ''}${s.name}` }), el('span', { className: 'muted', textContent: `${s.address}${noteOf(s)}` }))));
       const runText = $('importRun').value ? `の${$('importRun').value}` : '';
-      $('saveList').textContent = `この内容で ${$('date').value}（${$('course').value}${runText}）の配送先にする`;
+      $('saveList').textContent = `この内容で ${$('date').value}（${data.course || curCourse()}${runText}）の配送先にする`;
       $('preview').hidden = false;
     }
   }
@@ -1475,7 +1489,8 @@
 
   $('saveList').onclick = async () => {
     if (!pdfItems) return;
-    const course = $('course').value;
+    // 確かめの画面に出したコースへ入れる（一覧が空のままでも、曜日のコースに勝手に入らないように）
+    const course = lastPreview?.course || curCourse();
     const warn = lastPreview ? previewWarnings(lastPreview) : [];
     const run = $('importRun').value;
     const other = run === '1便' ? '2便' : '1便';
@@ -1541,7 +1556,7 @@
     $('addBtn').disabled = true;
     try {
       const id = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-      showDay(await api('day', { method: 'POST', body: { action: 'add', date: $('date').value, course: $('course').value, at: $('addAfter').value.trim(), stop: { id, name: $('addName').value, address: $('addAddress').value, note: $('addNote').value } } }));
+      showDay(await api('day', { method: 'POST', body: { action: 'add', date: $('date').value, course: curCourse(), at: $('addAfter').value.trim(), stop: { id, name: $('addName').value, address: $('addAddress').value, note: $('addNote').value } } }));
       say('addMsg', '追加しました。');
       autoFilled = { address: '', note: '' };
       loadPlaces(true);
@@ -1565,7 +1580,7 @@
   async function press(kind) {
     say('payMsg', '記録しています…');
     try {
-      const { pay } = await api('nittou', { method: 'POST', body: { kind, date: $('date').value, course: $('course').value } });
+      const { pay } = await api('nittou', { method: 'POST', body: { kind, date: $('date').value, course: curCourse() } });
       say('payMsg', `${pay.date} 出発 ${pay.start || '—'} ／ 終了 ${pay.end || '—'} ／ 完了 ${pay.done} / ${pay.planned} 件`);
       loadPay();
     } catch (error) {
@@ -1678,12 +1693,12 @@
   $('month').onchange = loadPay;
   $('date').onchange = () => {
     lastSaved = null; $('pdfOrderBtn').hidden = true;
-    picked.clear(); showUndo([]); wantCourse = ''; $('course').replaceChildren(); say('payMsg', ''); loadDay(); };
+    picked.clear(); showUndo([]); wantCourse = ''; say('payMsg', ''); loadDay(); };
   // コースを替えると、その日のそのコースのリストを開く（ほかの人が別のコースを走っていても混ざらない）
   $('course').onchange = () => {
     lastSaved = null; $('pdfOrderBtn').hidden = true;
     picked.clear(); lockChecked.clear(); openDone.clear(); showUndo([]); hideUndoOne(); say('payMsg', '');
-    wantCourse = $('course').value; storage.set(courseKey(), wantCourse); loadDay();
+    wantCourse = $('course').value; storage.set(courseKey(), wantCourse); lastPreview = null; loadDay();
     if (pdfItems) showPreview(pdfItems).catch((error) => say('pdfMsg', error.message, true)); };
   $('logout').onclick = () => {
     // 端末に残したログイン（Cookie）も消す

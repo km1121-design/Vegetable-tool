@@ -59,7 +59,7 @@ export async function onRequest({ request, env, params }) {
     await handler({ method: request.method, url: url.pathname + url.search, query: Object.fromEntries(url.searchParams), headers, body }, shimResponse);
   } catch (error) {
     console.error(`[${name}]`, error);
-    return json(500, { code: 'server', error: '処理に失敗しました。' });
+    return json(503, { code: 'temporary', error: '一時的に処理できませんでした。少し待って、もう一度お試しください。' });
   }
   return json(status, payload ?? {}, extraHeaders);
 }

@@ -12,6 +12,7 @@ import { requireUser } from '../src/auth/users.js';
 import { runOps, read, upsert } from '../src/storage/sheet.js';
 import { STOPS, PAYS, COURSE_TAB, stopFromRow, payFromRow } from '../src/domain/tables.js';
 import { courseBook, isDate, jstNow } from '../src/domain/route.js';
+import { failBody } from '../src/apiError.js';
 
 export default async function handler(request, response) {
   response.setHeader('Cache-Control', 'no-store');
@@ -67,10 +68,7 @@ export default async function handler(request, response) {
     return response.status(405).json({ code: 'server', error: 'GET か POST で呼び出してください。' });
   } catch (error) {
     console.error('[nittou]', error);
-    return response.status(error.status ?? 500).json({
-      code: error.code ?? 'server',
-      error: error.message ?? '処理に失敗しました。',
-      ...(error.detail ? { detail: error.detail } : {}),
-    });
+    const failed = failBody(error, '処理に失敗しました。');
+    return response.status(failed.status).json(failed.body);
   }
 }

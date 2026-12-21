@@ -28,6 +28,7 @@ import { requireUser } from '../src/auth/users.js';
 import { runOps, read, upsert, replace } from '../src/storage/sheet.js';
 import { STOPS, NOTES, ORDERS, PAYS, COURSE_TAB, stopFromRow, stopToRow, noteFromRow, orderFromRow } from '../src/domain/tables.js';
 import { mergeLoaded, mergeRun, insertStop, removeStops, moveStopTo, placeBook, newStopId, applySavedOrder, orderKey, fillPastNotes, lastCourseList } from '../src/domain/day.js';
+import { failBody } from '../src/apiError.js';
 import {
   DEPARTURE, DEPARTURE_NAME, courseBook, isDate, jstNow,
   parseListItems, cleanRows, pickStops, cleanStop, cleanNote, attachNotes, directionsLink, routeLinks,
@@ -201,10 +202,10 @@ export default async function handler(request, response) {
       // それも無ければ、この端末で最後に選んだコース（prefer）にその日のリストがあれば、そちらを開く（画面からの2回目の呼び出しを省く）
       const prefer = String(request.query?.prefer ?? '');
       const listedHas = (c) => c && results[0].rows.some((r) => r['コース'] === c);
-      // その日にまだリストが1つも無いときは、自分が出発を押したコース、なければこの端末で最後に選んだコースを開く（曜日の決まりより優先）
+      // どちらにもリストが無いときは、自分が出発を押したコース、なければこの端末で最後に選んだコース（いつものコース）を開く。
+      // 曜日の決まりより、その日にほかのコースのリストがあることより優先（ほかの人が先に別のコースを読み込んでいても、自分のコースが開く）
       const book = courseBook(results[2].rows);
-      const noList = !results[0].rows.length;
-      const known = (c) => (noList && book.has(c) ? c : '');
+      const known = (c) => (book.has(c) ? c : '');
       const usual = known(mine) || known(prefer);
       const want = request.query?.course || (listedHas(mine) ? mine : listedHas(prefer) ? prefer : usual);
       const opened = dayFrom(date, results, want);
@@ -501,10 +502,7 @@ export default async function handler(request, response) {
     return fail(response, 400, '操作の指定が正しくありません。');
   } catch (error) {
     console.error('[day]', error);
-    return response.status(error.status ?? 500).json({
-      code: error.code ?? 'server',
-      error: error.message ?? '処理に失敗しました。',
-      ...(error.detail ? { detail: error.detail } : {}),
-    });
+    const failed = failBody(error, '処理に失敗しました。');
+    return response.status(failed.status).json(failed.body);
   }
 }
