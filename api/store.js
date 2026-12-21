@@ -12,6 +12,7 @@
 
 import { requireUser } from '../src/auth/users.js';
 import { storeCall } from '../src/storage/sheet.js';
+import { failBody } from '../src/apiError.js';
 
 const ACTIONS = ['toDb', 'toSheet', 'pull', 'retry'];
 
@@ -29,10 +30,7 @@ export default async function handler(request, response) {
     return response.status(200).json({ available: true, ...status });
   } catch (error) {
     console.error('[store]', error);
-    return response.status(error.status ?? 500).json({
-      code: error.code ?? 'server',
-      error: error.message ?? '処理に失敗しました。',
-      ...(error.detail ? { detail: error.detail } : {}),
-    });
+    const failed = failBody(error, '処理に失敗しました。');
+    return response.status(failed.status).json(failed.body);
   }
 }

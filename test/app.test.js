@@ -748,11 +748,15 @@ test('同じ日に別のコース：別の人が別のコースを読み込ん�
   assert.deepEqual(getA.data.stops.map((s) => s.id), a.data.stops.map((s) => s.id));
   const getB = await call(day, { token: yamada, method: 'GET', url: `/api/day?date=${date}&course=${encodeURIComponent('水曜コース')}` });
   assert.equal(getB.data.stops.length, 4);
-  // 端末で最後に選んだコース（prefer）は、その日にリストがあれば開く。無ければいつもどおり
+  // 端末で最後に選んだコース（prefer）を開く。その日にほかのコースのリストがあっても、自分のコースが開く
   const pref = await call(day, { token: suzuki, method: 'GET', url: `/api/day?date=${date}&prefer=${encodeURIComponent('水曜コース')}` });
   assert.equal(pref.data.course, '水曜コース');
   const noList = await call(day, { token: suzuki, method: 'GET', url: `/api/day?date=${date}&prefer=${encodeURIComponent('日曜コース')}` });
-  assert.equal(noList.data.course, 'コース表');
+  assert.equal(noList.data.course, '日曜コース', 'ほかのコースが先に読み込まれていても、いつものコースが開く');
+  assert.deepEqual(noList.data.stops, []);
+  assert.deepEqual(noList.data.listed, ['コース表', '水曜コース']);
+  const odd = await call(day, { token: suzuki, method: 'GET', url: `/api/day?date=${date}&prefer=${encodeURIComponent('無いコース')}` });
+  assert.equal(odd.data.course, 'コース表', '一覧に無いコースは使わない');
   // その日にまだリストが1つも無い日は、端末で最後に選んだコースを開く（曜日の決まりより優先。一覧に無いコースは使わない）
   const empty = await call(day, { token: suzuki, method: 'GET', url: `/api/day?date=2026-12-01&prefer=${encodeURIComponent('日曜コース')}` });
   assert.equal(empty.data.course, '日曜コース');
@@ -1408,4 +1412,35 @@ test('リストの無い日にコースを開くと（fill=1）、そのコー�
   const none = await call(day, { token: yamada, method: 'GET', url: q(shift(2), `&fill=1&course=${encodeURIComponent('水曜コース')}`) });
   assert.deepEqual(none.data.stops, []);
   assert.equal(none.data.filledFrom, undefined);
+});
+
+test('保存先のつなぎ口は呼ぶたびに作る（同時に来た別のリクエストのものを使い回さない）。思いがけない失敗は英語のまま出さない', async () => {
+  loadAppsScript(USERS);
+  const { default: worker } = await import('../worker.js');
+  const before = globalThis.__enishiStore;
+  let made = 0;
+  let used = 0;
+  const STORE = {
+    idFromName: () => 'main',
+    get: () => { made += 1; return { fetch: async () => { used += 1; return new Response(JSON.stringify({ mode: 'sheet', waiting: 0, parked: 0 })); } }; },
+  };
+  const env = { APPS_SCRIPT_URL: process.env.APPS_SCRIPT_URL, APPS_SCRIPT_TOKEN: TOKEN, STORE, ASSETS: { fetch: async () => new Response('') } };
+  try {
+    // 保存先を呼ばないリクエストでは、つなぎ口を作らない（作って取っておくと、次の人のリクエストがそれを使ってしまう）
+    await worker.fetch(new Request('https://x.example/api/nope'), env, {});
+    assert.equal(made, 0);
+    await Promise.all([1, 2, 3].map(() => worker.fetch(new Request('https://x.example/api/health'), env, {})));
+    assert.equal(used, 3);
+    assert.equal(made, 3, '呼ぶたびに、そのリクエストの中で作る');
+
+    // 実行環境の英語の失敗は、日本語の「一時的」に直して返す
+    const yamada = await signIn('1111');
+    globalThis.__enishiStore = async () => { throw new Error('Cannot perform I/O on behalf of a different request.'); };
+    const res = await call(day, { token: yamada, method: 'GET', url: '/api/day?date=2026-12-01' });
+    assert.equal(res.status, 503);
+    assert.equal(res.data.code, 'temporary');
+    assert.doesNotMatch(res.data.error, /[A-Za-z]{4,}/);
+  } finally {
+    globalThis.__enishiStore = before;
+  }
 });

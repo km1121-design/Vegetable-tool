@@ -58,9 +58,13 @@ export default {
     const url = new URL(request.url);
     const match = url.pathname.match(/^\/api\/([^/]+)\/?$/);
     // 保存先のデータベースを、処理本体（src/storage/sheet.js）から呼べるようにする
+    // つなぎ口（stub）は呼ぶたびに作る。前は最初に作った1つを使い回していて、同時に来た別の人の
+    // リクエストがそれを使うと Cloudflare に断られた（Cannot perform I/O on behalf of a different request）
     if (env?.STORE) {
-      const stub = env.STORE.get(env.STORE.idFromName('main'));
-      globalThis.__enishiStore = async (body) => (await stub.fetch('https://store/', { method: 'POST', body: JSON.stringify(body) })).json();
+      globalThis.__enishiStore = async (body) => {
+        const stub = env.STORE.get(env.STORE.idFromName('main'));
+        return (await stub.fetch('https://store/', { method: 'POST', body: JSON.stringify(body) })).json();
+      };
     }
     if (match) return onRequest({ request, env, params: { route: [match[1]] }, waitUntil: ctx?.waitUntil?.bind(ctx) });
     if (url.pathname.startsWith('/api/')) {

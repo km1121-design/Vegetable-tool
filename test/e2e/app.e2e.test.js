@@ -451,3 +451,53 @@ test('完了のあと10秒だけ「取り消す」が出る。押すと確認な
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('ほかのコースが先に読み込まれている日でも、いつものコースが開く。ファイルを読み込んでもコースは変わらない。一時的な失敗は自動でやり直す', async () => {
+  const date = '2030-03-12'; // 火曜（曜日のコースはコース表）
+  const { ctx, page, errors } = await open(date, ['先に入った店']);
+  assert.equal(await page.inputValue('#course'), 'コース表');
+  const cell = (center, y, s) => ({ str: s, width: s.length * 4.5, transform: [1, 0, 0, 1, center - (s.length * 4.5) / 2, 800 - y] });
+  const items = [cell(188, 62, '会社名'), cell(304, 62, '住所'), cell(472, 62, '備考'),
+    cell(188, 80, '読み込んだ店A'), cell(304, 80, '東京都見本区3-1'), cell(188, 100, '読み込んだ店B'), cell(304, 100, '東京都見本区3-2')];
+  await ctx.route('https://cdn.jsdelivr.net/**', (r) => r.fulfill({ status: 200, contentType: 'text/javascript',
+    body: `window.pdfjsLib = { GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.resolve({ numPages: 1,
+      getPage: async () => ({ getViewport: () => ({ height: 800 }), getTextContent: async () => ({ items: ${JSON.stringify(items)} }) }) }) }) };` }));
+
+  // 自分のコースを選ぶ（端末が覚える）
+  await page.selectOption('#course', '水曜コース');
+  await page.waitForFunction(() => !/読み込んでいます|確かめています/.test(document.querySelector('#dayMsg')?.textContent ?? ''));
+
+  // 開き直す（iPhone はファイルを選ぶ画面から戻るとアプリを開き直すことがある）。コース表にリストがあっても、水曜コースが開く
+  await page.reload();
+  await page.waitForSelector('#app:not([hidden])');
+  await pickDate(page, date);
+  assert.equal(await page.inputValue('#course'), '水曜コース');
+
+  // サーバーの一時的な失敗：1回だけ自動でやり直すので、赤い知らせは出ない。コースの選び方も空にならない
+  let failed = 0;
+  await page.route('**/api/day?*', (r) => {
+    if (failed) return r.continue();
+    failed += 1;
+    return r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'temporary', error: '一時的に処理できませんでした。' }) });
+  });
+  await pickDate(page, '2030-03-13');
+  assert.equal(failed, 1);
+  assert.doesNotMatch(await page.getAttribute('#dayMsg', 'class'), /bad/);
+  assert.equal(await page.inputValue('#course'), '水曜コース');
+  await page.unroute('**/api/day?*');
+  await pickDate(page, date);
+
+  // ファイルを読み込む：確かめの画面も保存先も水曜コース。保存したあともコースはそのまま
+  await page.setInputFiles('#pdf', { name: 'list.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 見本') });
+  await page.waitForSelector('#preview:not([hidden])');
+  assert.match(await page.textContent('#saveList'), /（水曜コース）/);
+  await page.click('#saveList');
+  await page.waitForFunction(() => document.querySelector('#pdfMsg')?.textContent.includes('保存しました'));
+  assert.equal(await page.inputValue('#course'), '水曜コース');
+  assert.deepEqual(await page.locator('.stop .name').allTextContents(), ['読み込んだ店A', '読み込んだ店B']);
+  // 先に入っていたコース表のリストは、そのまま
+  await page.selectOption('#course', 'コース表');
+  await page.waitForFunction(() => [...document.querySelectorAll('.stop .name')].some((e) => e.textContent === '先に入った店'));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
