@@ -1444,3 +1444,38 @@ test('保存先のつなぎ口は呼ぶたびに作る（同時に来た別の�
     globalThis.__enishiStore = before;
   }
 });
+
+test('同じ日に2台が別のコース：端末が覚えていなくても、アカウントごとに前に走ったコースが開く（相手のリストに引っぱられない）', async () => {
+  loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const suzuki = await signIn('3333');
+  const get = (token, date, extra = '') => call(day, { token, method: 'GET', url: `/api/day?date=${date}${extra}` });
+  // 先週の火曜：山田はコース表、鈴木は水曜コースで出発した
+  await call(day, { token: yamada, body: { action: 'save', date: '2026-11-17', course: 'コース表', items: LIST_A } });
+  await call(day, { token: suzuki, body: { action: 'save', date: '2026-11-17', course: '水曜コース', items: LIST_B } });
+  await call(nittou, { token: yamada, body: { kind: 'start', date: '2026-11-17', course: 'コース表' } });
+  await call(nittou, { token: suzuki, body: { kind: 'start', date: '2026-11-17', course: '水曜コース' } });
+  // 鈴木は日曜に別のコース（日曜コース）も走った
+  await call(nittou, { token: suzuki, body: { kind: 'start', date: '2026-11-22', course: '日曜コース' } });
+
+  // 今週の火曜：山田が先にコース表を読み込む。鈴木が新しい端末（prefer なし）で開いても、水曜コースが開く
+  const date = '2026-11-24';
+  await call(day, { token: yamada, body: { action: 'save', date, course: 'コース表', items: LIST_A } });
+  const s = await get(suzuki, date);
+  assert.equal(s.data.course, '水曜コース', '同じ曜日に前に走ったコース（いちばん新しい日曜コースではなく）');
+  assert.deepEqual(s.data.stops, []);
+  assert.equal((await get(yamada, date)).data.course, 'コース表');
+  // 鈴木が水曜コースを読み込んでも、山田はコース表のまま。完了の件数も混ざらない
+  await call(day, { token: suzuki, body: { action: 'save', date, course: '水曜コース', items: LIST_B } });
+  const y = await get(yamada, date);
+  assert.equal(y.data.course, 'コース表');
+  assert.equal(y.data.stops.length, 4);
+  assert.equal((await get(suzuki, date)).data.stops.length, 4);
+  // 端末で選んだコース（prefer）があれば、そちらが先。その日に出発を押したコースは、さらに先
+  assert.equal((await get(suzuki, '2026-12-01', `&prefer=${encodeURIComponent('日曜コース')}`)).data.course, '日曜コース');
+  await call(nittou, { token: suzuki, body: { kind: 'start', date: '2026-12-01', course: 'コース表' } });
+  assert.equal((await get(suzuki, '2026-12-01', `&prefer=${encodeURIComponent('日曜コース')}`)).data.course, 'コース表');
+  // 走ったことのないアカウントは、これまでどおり（その日にリストのあるコース・曜日のコース）
+  const sato = await signIn('2222').catch(() => null);
+  if (sato) assert.equal((await get(sato, '2026-12-08')).data.course, 'コース表');
+});
