@@ -197,8 +197,9 @@ export default async function handler(request, response) {
       const date = request.query?.date || jstNow().date;
       if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
       // コースの指定が無ければ、その日に自分が出発を押したコース（日当）を開く
-      const [pay, ...results] = await runOps(user.code, [read(PAYS, { 日当ID: `${date}|${user.name}` }), ...dayReads(date)]);
-      const mine = String(pay.rows[0]?.['コース'] ?? '');
+      // 日当の記録は自分の分をまとめて読む（その日の分＝出発を押したコース。過去の分＝このアカウントがいつも走るコース）
+      const [pay, ...results] = await runOps(user.code, [read(PAYS, { 名前: user.name }), ...dayReads(date)]);
+      const mine = String(pay.rows.find((r) => r['日当ID'] === `${date}|${user.name}`)?.['コース'] ?? '');
       // それも無ければ、この端末で最後に選んだコース（prefer）にその日のリストがあれば、そちらを開く（画面からの2回目の呼び出しを省く）
       const prefer = String(request.query?.prefer ?? '');
       const listedHas = (c) => c && results[0].rows.some((r) => r['コース'] === c);
@@ -206,7 +207,12 @@ export default async function handler(request, response) {
       // 曜日の決まりより、その日にほかのコースのリストがあることより優先（ほかの人が先に別のコースを読み込んでいても、自分のコースが開く）
       const book = courseBook(results[2].rows);
       const known = (c) => (book.has(c) ? c : '');
-      const usual = known(mine) || known(prefer);
+      // この端末が覚えていないとき（新しい端末・ログインし直したあと）は、このアカウントが前に走ったコース。
+      // 同じ曜日に走った分があれば、いちばん新しいその日のコース。無ければ、いちばん新しい日のコース
+      const weekday = (d) => new Date(`${d}T00:00:00Z`).getUTCDay();
+      const ran = pay.rows.filter((r) => isDate(r['日付']) && r['日付'] < date && book.has(r['コース'])).sort((a, b) => (a['日付'] < b['日付'] ? 1 : -1));
+      const before = String((ran.find((r) => weekday(r['日付']) === weekday(date)) ?? ran[0])?.['コース'] ?? '');
+      const usual = known(mine) || known(prefer) || before;
       const want = request.query?.course || (listedHas(mine) ? mine : listedHas(prefer) ? prefer : usual);
       const opened = dayFrom(date, results, want);
       // 前回の配送先を自動で入れる（fill=1）：開いたコースにその日のリストがまだ無いとき。
