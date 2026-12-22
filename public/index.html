@@ -560,7 +560,7 @@
         };
         box.append(lockBox);
       }
-      // 未完了は「完了 → LINE」（押すと記録して、LINE に「店名　3/8」を入れて開く）。完了済みは取り消し
+      // 未完了は「完了 → LINE」（押すと記録して、LINE に「店名　3/8　2個」を入れて開く）。完了済みは取り消し
       // 送信中でも、完了は取り消せる（間違えて押したとき・電波が弱くて送れないままのとき）
       const doneBtn = pendingDone.has(s.id)
         ? el('button', { className: 'sub', disabled: !p.done, textContent: p.done ? '送信中…（取り消す）' : '送信中…' })
@@ -1013,12 +1013,12 @@
     lineWin = null;
     try { if (win && !win.closed) win.close(); } catch {}
   }
-  /** 完了の報告：「あぶる 板橋店　3/8」（何件目が終わったか／その日の全件数）。 */
+  /** 完了の報告：「あぶる 板橋店　3/8　2個」（何件目が終わったか／その日の全件数・納品の個数。入力なしは1個）。 */
   function doneReport(stop) {
     return doneLines([stop]).join('\n');
   }
   /**
-   * 完了の報告の行（1件1行「店名　3/8」）。いくつかまとめて完了にするときは、リストの順に番号を続ける。
+   * 完了の報告の行（1件1行「店名　3/8　2個」）。いくつかまとめて完了にするときは、リストの順に番号を続ける。
    * 1便・2便のある日は、その便の中で数える（出発の「1便出発します（7件）」と合うように）。
    * 記録の途中（まだシートから返ってきていない）の完了も数に入れる。
    */
@@ -1032,7 +1032,7 @@
       const base = scope.filter((s) => !ids.has(s.id) && (s.doneAt || pendingDone.has(s.id))).length;
       const n = (added.get(key) ?? 0) + 1;
       added.set(key, n);
-      return `${stop.name}　${base + n}/${scope.length}`;
+      return `${stop.name}　${base + n}/${scope.length}　${stop.count ?? 1}個`;
     });
     // これでその日の配送先が全部終わるとき（1便・2便のある日は2便まで全部）は、最後にあいさつを付ける
     const all = day ? day.stops : [];
