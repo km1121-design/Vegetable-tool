@@ -13,11 +13,13 @@ const renumber = (list) => list.map((s, i) => ({ ...s, order: i + 1 }));
  */
 export function mergeLoaded(old, picked, { course, newId = newStopId } = {}) {
   const done = new Map((old ?? []).filter((s) => s.doneAt).map((s) => [sameKey(s), s]));
+  // 積み込みのチェックと個数も、同じ店なら残す（積み込んだあとでリストを読み込み直しても消えない）
+  const before = new Map((old ?? []).map((s) => [sameKey(s), s]));
   const keys = new Set();
   const next = (picked ?? []).map((s) => {
     keys.add(sameKey(s));
     const d = done.get(sameKey(s));
-    return { id: newId(), course, run: s.run ?? '', name: s.name, address: s.address, note: s.note ?? '', added: false, doneAt: d?.doneAt ?? '', doneBy: d?.doneBy ?? '', lockAt: d?.lockAt ?? '' };
+    return { id: newId(), course, run: s.run ?? '', name: s.name, address: s.address, note: s.note ?? '', added: false, doneAt: d?.doneAt ?? '', doneBy: d?.doneBy ?? '', lockAt: d?.lockAt ?? '', count: before.get(sameKey(s))?.count ?? 1, loadAt: before.get(sameKey(s))?.loadAt ?? '' };
   });
   // 手で足した配送先は、足したときの番号の位置に残す（読み込む前に足していても最後に回さない）
   const added = (old ?? []).filter((s) => s.added && !keys.has(sameKey(s))).sort((a, b) => a.order - b.order);

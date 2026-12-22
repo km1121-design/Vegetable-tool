@@ -26,7 +26,7 @@
 
 import { requireUser } from '../src/auth/users.js';
 import { runOps, read, upsert, replace } from '../src/storage/sheet.js';
-import { STOPS, NOTES, ORDERS, PAYS, COURSE_TAB, stopFromRow, stopToRow, noteFromRow, orderFromRow } from '../src/domain/tables.js';
+import { STOPS, NOTES, ORDERS, PAYS, COURSE_TAB, stopFromRow, stopToRow, noteFromRow, orderFromRow, cleanCount } from '../src/domain/tables.js';
 import { mergeLoaded, mergeRun, insertStop, removeStops, moveStopTo, placeBook, newStopId, applySavedOrder, orderKey, fillPastNotes, lastCourseList } from '../src/domain/day.js';
 import { failBody } from '../src/apiError.js';
 import {
@@ -231,7 +231,7 @@ export default async function handler(request, response) {
       // ID は「日付＋コース＋番号」で決める（2台が同時に開いても同じ行になる）。完了の列は渡さない（先に付いた完了を消さない）
       const tag = `f${date.replaceAll('-', '')}${[...opened.course].reduce((h, ch) => (h * 31 + ch.codePointAt(0)) >>> 0, 7).toString(36)}`;
       const rows = last.stops.map((s, i) => {
-        const { 完了時刻, 完了者, 施錠確認, ...row } = stopToRow({ ...s, id: `${tag}_${i + 1}`, course: opened.course, order: i + 1, added: false }, date);
+        const { 完了時刻, 完了者, 施錠確認, 個数, 積み込み, ...row } = stopToRow({ ...s, id: `${tag}_${i + 1}`, course: opened.course, order: i + 1, added: false }, date);
         return row;
       });
       const filled = await runOps(user.code, [upsert(STOPS, rows), ...dayReads(date)]);
@@ -356,6 +356,28 @@ export default async function handler(request, response) {
       if (!results[0].updated) return fail(response, 404, '選んだ配送先が見つかりません。画面を読み込み直してください。');
       const data = dayFrom(date, results, courseOfIds(results, new Set(ids), body.course, date));
       return response.status(200).json({ ...data, missing: ids.length - results[0].updated, ...(await syncEnd(user, date, data, { done, ids: new Set(ids) })) });
+    }
+
+    if (action === 'load') {
+      // 積み込みのチェックと納品の個数（積み込むときに付ける）。items: [{ id, loaded, count }]。個数が空なら 1
+      const date = body.date;
+      if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
+      const items = Array.isArray(body.items) ? body.items : [];
+      if (!items.length || items.length > 200 || !items.every((x) => ID_RE.test(String(x?.id ?? '')))) return fail(response, 400, '配送先の選び方が正しくありません。');
+      const now = jstNow().time;
+      const seen = new Set();
+      const rows = [];
+      for (const x of items) {
+        if (seen.has(String(x.id))) continue;
+        seen.add(String(x.id));
+        const count = cleanCount(x.count);
+        // loadAt：もう付いている時刻があれば残す（個数だけ直したときに、積み込んだ時刻を変えない）
+        const kept = /^\d{2}:\d{2}$/.test(String(x.loadAt ?? '')) ? String(x.loadAt) : now;
+        rows.push({ 配送ID: String(x.id), 個数: count > 1 ? String(count) : '', 積み込み: x.loaded ? kept : '' });
+      }
+      const results = await runOps(user.code, [upsert(STOPS, rows, { where: { 日付: date }, onlyExisting: true }), ...dayReads(date)]);
+      if (!results[0].updated) return fail(response, 404, '選んだ配送先が見つかりません。画面を読み込み直してください。');
+      return response.status(200).json({ ...dayFrom(date, results, courseOfIds(results, seen, body.course, date)), missing: rows.length - results[0].updated });
     }
 
     if (action === 'note') {

@@ -532,7 +532,7 @@ test('鍵：施錠した印つきで完了にすると時刻が残り、取り�
   const [a, b, c, d] = saved.data.stops;
   const done = await call(day, { token: yamada, body: { action: 'done', date, id: a.id, locked: true } });
   assert.match(done.data.stops[0].lockAt, /^\d{2}:\d{2}$/);
-  assert.equal(tab('配送').rows[0].at(-1), '施錠確認');
+  assert.deepEqual(tab('配送').rows[0].slice(-3), ['施錠確認', '個数', '積み込み']);
   const undo = await call(day, { token: yamada, body: { action: 'done', date, id: a.id, done: false, locked: true } });
   assert.equal(undo.data.stops[0].lockAt, '');
   assert.equal(undo.data.stops[0].doneAt, '');
@@ -1481,4 +1481,52 @@ test('同じ日に2台が別のコース：端末が覚えていなくても、�
   // 走ったことのないアカウントは、これまでどおり（その日にリストのあるコース・曜日のコース）
   const sato = await signIn('2222').catch(() => null);
   if (sato) assert.equal((await get(sato, '2026-12-08')).data.course, 'コース表');
+});
+
+test('積み込みのチェックと納品の個数：入力なしは1個。読み込み直しても残り、次の日には持ち越さない', async () => {
+  const { tab } = loadAppsScript(USERS);
+  const yamada = await signIn('1111');
+  const date = '2026-11-24';
+  const saved = await call(day, { token: yamada, body: { action: 'save', date, course: 'コース表', items: LIST_A } });
+  const [a, b, c] = saved.data.stops;
+  assert.deepEqual(saved.data.stops.map((s) => [s.count, s.loadAt]), saved.data.stops.map(() => [1, '']));
+
+  // a は3個で積んだ、b は個数なし（＝1個）で積んだ、c は全角で「２」とだけ入れてまだ積んでいない
+  const loaded = await call(day, { token: yamada, body: { action: 'load', date, course: 'コース表', items: [
+    { id: a.id, loaded: true, count: 3 }, { id: b.id, loaded: true, count: '' }, { id: c.id, loaded: false, count: '２' },
+  ] } });
+  const by = (data, id) => data.stops.find((s) => s.id === id);
+  assert.equal(by(loaded.data, a.id).count, 3);
+  assert.match(by(loaded.data, a.id).loadAt, /^\d{2}:\d{2}$/);
+  assert.equal(by(loaded.data, b.id).count, 1, '入力なしは1個');
+  assert.match(by(loaded.data, b.id).loadAt, /^\d{2}:\d{2}$/);
+  assert.equal(by(loaded.data, c.id).count, 2);
+  assert.equal(by(loaded.data, c.id).loadAt, '');
+  const head = tab('配送').rows[0];
+  const row = tab('配送').rows.find((r) => r[0] === a.id);
+  assert.equal(String(row[head.indexOf('個数')]), '3');
+  assert.equal(tab('配送').rows.find((r) => r[0] === b.id)[head.indexOf('個数')], '', '1個は空のまま');
+
+  // 個数だけ直しても、積み込んだ時刻は変わらない。チェックを外すと消える。おかしな個数は1個
+  const fixed = await call(day, { token: yamada, body: { action: 'load', date, course: 'コース表', items: [
+    { id: a.id, loaded: true, count: 5, loadAt: '06:15' }, { id: b.id, loaded: false, count: -4 },
+  ] } });
+  assert.deepEqual([by(fixed.data, a.id).count, by(fixed.data, a.id).loadAt], [5, '06:15']);
+  assert.deepEqual([by(fixed.data, b.id).count, by(fixed.data, b.id).loadAt], [1, '']);
+
+  // 完了や順番の入れ替えでは消えない
+  await call(day, { token: yamada, body: { action: 'done', date, course: 'コース表', id: a.id, done: true } });
+  const again = await call(day, { token: yamada, method: 'GET', url: `/api/day?date=${date}&course=${encodeURIComponent('コース表')}` });
+  assert.deepEqual([by(again.data, a.id).count, by(again.data, a.id).loadAt], [5, '06:15']);
+
+  // 同じリストを読み込み直しても、同じ店の個数と積み込みは残る
+  const re = await call(day, { token: yamada, body: { action: 'save', date, course: 'コース表', items: LIST_A } });
+  const sameA = re.data.stops.find((s) => s.name === a.name);
+  assert.deepEqual([sameA.count, sameA.loadAt], [5, '06:15']);
+  assert.equal(re.data.stops.find((s) => s.name === c.name).count, 2);
+
+  // ほかの日の店・無い店には付かない
+  const bad = await call(day, { token: yamada, body: { action: 'load', date: '2026-11-25', course: 'コース表', items: [{ id: sameA.id, loaded: true, count: 9 }] } });
+  assert.equal(bad.status, 404);
+  assert.equal((await call(day, { token: yamada, body: { action: 'load', date, items: [] } })).status, 400);
 });

@@ -501,3 +501,46 @@ test('ほかのコースが先に読み込まれている日でも、いつも�
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('積み込みチェック：積んだ店にチェック、個数は入れなければ1個。保存すると配送先に個数が出て、開き直しても残る', async () => {
+  const date = '2030-04-09';
+  const { ctx, page, errors } = await open(date, ['積む店A', '積む店B', '積む店C']);
+  assert.equal(await page.textContent('#loadSum'), '積み込み 0 / 3 件・合計 3 個');
+  await page.click('#loadOpen');
+  await page.waitForSelector('#loader:not([hidden])');
+  const rows = page.locator('.loadRow');
+  assert.equal(await rows.count(), 3);
+  // A：チェックして ＋ を2回（3個）。B：チェックだけ（個数は空のまま＝1個）。C：個数だけ 2、チェックなし
+  await rows.nth(0).locator('input[type=checkbox]').check();
+  await rows.nth(0).getByText('＋').click();
+  await rows.nth(0).getByText('＋').click();
+  await rows.nth(1).locator('input[type=checkbox]').check();
+  assert.equal(await rows.nth(1).locator('.qty input').inputValue(), '', '個数は空のまま（1個）');
+  await rows.nth(2).locator('.qty input').fill('2');
+  assert.equal(await page.textContent('#loaderSum'), '積み込み 2 / 3 件・合計 6 個');
+  // − は 1 より下がらない
+  await rows.nth(1).getByText('−').click();
+  assert.equal(await rows.nth(1).locator('.qty input').inputValue(), '1');
+  await page.click('#loaderSave');
+  await page.waitForFunction(() => document.querySelector('#dayMsg')?.textContent.includes('積み込みを保存しました'));
+  assert.equal(await page.isHidden('#loader'), true);
+  assert.equal(await page.textContent('#loadSum'), '積み込み 2 / 3 件・合計 6 個');
+  const tags = () => page.locator('.stop').evaluateAll((els) => els.map((e) => [...e.querySelectorAll('.tag')].map((t) => t.textContent).filter((t) => t.startsWith('📦')).join('')));
+  assert.deepEqual(await tags(), ['📦 3個 ✓', '📦 1個 ✓', '📦 2個']);
+
+  // 開き直しても残る。「全部にチェック」で残りも積んだことにできる。完了にしても個数は消えない
+  await page.reload();
+  await page.waitForSelector('#app:not([hidden])');
+  await pickDate(page, date);
+  assert.deepEqual(await tags(), ['📦 3個 ✓', '📦 1個 ✓', '📦 2個']);
+  await page.click('#loadOpen');
+  assert.equal(await page.locator('.loadRow').nth(0).locator('.qty input').inputValue(), '3');
+  await page.click('#loaderAll');
+  await page.click('#loaderSave');
+  await page.waitForFunction(() => document.querySelector('#loadSum')?.textContent === '積み込み 3 / 3 件・合計 6 個');
+  await doneButtons(page).first().click();
+  await page.waitForFunction(() => document.querySelectorAll('.stop.done').length === 1);
+  assert.equal(await page.textContent('#loadSum'), '積み込み 3 / 3 件・合計 6 個');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});

@@ -5,7 +5,7 @@
 
 export const STOPS = {
   tab: '配送',
-  header: ['配送ID', '日付', 'コース', '順番', '便', '会社名', '住所', '備考', '追加', '完了時刻', '完了者', '施錠確認'],
+  header: ['配送ID', '日付', 'コース', '順番', '便', '会社名', '住所', '備考', '追加', '完了時刻', '完了者', '施錠確認', '個数', '積み込み'],
 };
 
 export const PAYS = {
@@ -17,6 +17,12 @@ export const NOTES = {
   tab: '注意点',
   header: ['配送先キー', '会社名', '注意点', '更新者', '更新日時', '写真', '鍵', '位置'],
 };
+
+/** 納品の個数：1〜999 の整数。空・読めない値は 1（入力なしは1個）。全角の数字も受け付ける。 */
+export function cleanCount(value) {
+  const n = Math.floor(Number(String(value ?? '').normalize('NFKC').trim()));
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, 999) : 1;
+}
 
 /** シートの行（{列名: 文字}）→ 画面に返す配送先。 */
 export function stopFromRow(r) {
@@ -33,6 +39,9 @@ export function stopFromRow(r) {
     doneAt: String(r['完了時刻'] ?? ''),
     doneBy: String(r['完了者'] ?? ''),
     lockAt: String(r['施錠確認'] ?? ''),
+    // 納品する個数（入力が無ければ 1）と、積み込みを確かめた時刻（"HH:MM"。まだなら ''）
+    count: cleanCount(r['個数']),
+    loadAt: String(r['積み込み'] ?? ''),
   };
 }
 
@@ -51,6 +60,8 @@ export function stopToRow(s, date) {
     完了時刻: s.doneAt ?? '',
     完了者: s.doneBy ?? '',
     施錠確認: s.lockAt ?? '',
+    個数: cleanCount(s.count) > 1 ? String(cleanCount(s.count)) : '',
+    積み込み: s.loadAt ?? '',
   };
 }
 

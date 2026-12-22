@@ -70,6 +70,27 @@
   #editor textarea, #editor input { font-size: 16px; }
   #editor .row > button { margin-top: 8px; }
   body.locked { position: fixed; left: 0; right: 0; overflow: hidden; }
+  /* 積み込みチェック：全部の配送先を1画面で。チェックと個数（− 数 ＋） */
+  #loadBar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+  #loader { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.45); }
+  #loader .sheet { background: var(--card); max-height: 100%; display: flex; flex-direction: column; padding: calc(12px + env(safe-area-inset-top, 0px)) 16px calc(12px + env(safe-area-inset-bottom, 0px)); border-radius: 0 0 12px 12px; box-sizing: border-box; }
+  #loader .big { margin: 0 0 4px; }
+  #loaderHelp { margin: 0; font-size: 13px; }
+  #loaderSum { margin: 6px 0 0; font-weight: 700; }
+  #loader .row > button { white-space: nowrap; }
+  #loaderMsg:empty { display: none; }
+  #loaderList { overflow-y: auto; -webkit-overflow-scrolling: touch; flex: 1 1 auto; min-height: 0; margin: 8px 0; border-top: 1px solid var(--line); }
+  #loaderList .runHead { font-size: 13px; font-weight: 700; color: var(--muted); padding: 8px 0 2px; }
+  .loadRow { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .loadRow label { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
+  .loadRow label input { width: 24px; height: 24px; flex: none; }
+  .loadRow .nm { min-width: 0; overflow-wrap: anywhere; }
+  .loadRow.on .nm { color: var(--muted); }
+  .loadRow.wasDone .nm { text-decoration: line-through; }
+  .loadRow .qty { display: flex; align-items: center; gap: 4px; flex: none; }
+  .loadRow .qty button { width: 38px; height: 38px; padding: 0; font-size: 20px; line-height: 1; }
+  .loadRow .qty input { width: 3.2em; height: 38px; text-align: center; font-size: 16px; padding: 0 2px; box-sizing: border-box; }
+  .tag.qty { border-color: var(--accent); color: var(--accent); font-weight: 700; }
   #viewer { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.88); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
     padding: calc(16px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
   #viewer img { max-width: 100%; max-height: 75vh; object-fit: contain; border-radius: 6px; background: #222; }
@@ -156,6 +177,7 @@
       <p class="msg" id="dayMsg"></p>
       <p class="msg" id="undoRow" hidden><span id="undoText"></span> <button class="plain" id="undoLast">まとめて取り消す</button></p>
       <div class="back" id="backCard" hidden></div>
+      <div id="loadBar" hidden><button type="button" id="loadOpen" class="sub">📦 積み込みチェック</button><span class="muted" id="loadSum"></span></div>
       <div class="links" id="routes" hidden></div>
       <div id="stops"></div>
     </section>
@@ -219,6 +241,16 @@
       <input id="editorUrl" type="url" hidden placeholder="Google マップの共有リンク">
       <div class="row"><button id="editorSave">保存</button><button id="editorCancel" class="sub">やめる</button><button id="editorReset" class="sub" hidden>住所に戻す</button></div>
       <p class="msg" id="editorMsg"></p>
+    </div>
+  </div>
+  <div id="loader" hidden role="dialog" aria-modal="true" aria-labelledby="loaderTitle">
+    <div class="sheet">
+      <p class="big" id="loaderTitle">積み込みチェック</p>
+      <p class="muted" id="loaderHelp">積んだ店にチェックを付けます。個数は、入れなければ1個です。</p>
+      <p id="loaderSum"></p>
+      <div id="loaderList"></div>
+      <div class="row"><button type="button" id="loaderSave">保存</button><button type="button" id="loaderAll" class="sub">全部チェック</button><button type="button" id="loaderCancel" class="sub">やめる</button></div>
+      <p class="msg" id="loaderMsg"></p>
     </div>
   </div>
   <div id="viewer" hidden>
@@ -414,6 +446,7 @@
 
     renderBack(data);
     renderRoutes(data);
+    renderLoadBar(data);
 
     $('stops').replaceChildren(...data.stops.map((s0) => {
       // 送っている途中の完了は、押した時刻で先に完了として出す（取り消しなら未完了として出す）
@@ -426,6 +459,8 @@
       // 時間指定（備考・注意点から読んだ締め切り）。今日で、締め切りの15分前を過ぎたら赤く
       if (s.deadline && !s.doneAt) head.append(el('span', { className: `tag due${isLateSoon(data.date, s.deadline) ? ' late' : ''}`, textContent: `⏰ ${s.deadline}まで` }));
       if (s.lock) head.append(el('span', { className: 'tag lock', textContent: s.lockAt ? `🔑 施錠 ${s.lockAt}` : '🔑 鍵' }));
+      // 納品の個数（2個以上のとき）と、積み込みを確かめた印
+      if ((s.count ?? 1) > 1 || s.loadAt) head.append(el('span', { className: `tag${(s.count ?? 1) > 1 ? ' qty' : ''}`, textContent: `📦 ${s.count ?? 1}個${s.loadAt ? ' ✓' : ''}` }));
       const box = el('div', { className: `stop${s.doneAt ? ' done' : ''}${picked.has(s.id) ? ' picked' : ''}` }, head, el('div', { className: 'addr', textContent: s.address }));
       box.dataset.id = s.id;
       // まとめて完了・取り消し：記録中でなければ「選ぶ」で選べる（未完了は完了に、完了済みは取り消しに）
@@ -792,6 +827,84 @@
     }
   }
   $('editorReset').onclick = () => { if (editorStop) savePin(''); };
+  /* ---------- 積み込みチェック（納品の個数） ---------- */
+
+  /** 積み込みの進み具合：「積み込み 5 / 8 件・合計 11 個」。 */
+  const loadText = (list) => `積み込み ${list.filter((x) => x.loaded).length} / ${list.length} 件・合計 ${list.reduce((n, x) => n + x.count, 0)} 個`;
+  function renderLoadBar(data) {
+    $('loadBar').hidden = !data.stops.length;
+    $('loadSum').textContent = data.stops.length ? loadText(data.stops.map((s) => ({ loaded: Boolean(s.loadAt), count: s.count ?? 1 }))) : '';
+  }
+  /** 画面で直している途中の内容（配送ID → { loaded, count }）。保存を押すまでシートには書かない。 */
+  let loadDraft = null;
+  const cleanQty = (value) => { const n = Math.floor(Number(String(value ?? '').normalize('NFKC').trim())); return Number.isFinite(n) && n >= 1 ? Math.min(n, 999) : 1; };
+  function drawLoader() {
+    const rows = [];
+    let run = null;
+    for (const s of day.stops) {
+      const d = loadDraft.get(s.id);
+      if ((s.run ?? '') !== run) { run = s.run ?? ''; if (run) rows.push(el('div', { className: 'runHead', textContent: run })); }
+      const check = el('input', { type: 'checkbox', checked: d.loaded });
+      check.setAttribute('aria-label', `${s.name}を積んだ`);
+      const qty = el('input', { type: 'text', inputMode: 'numeric', value: d.blank ? '' : String(d.count), placeholder: '1' });
+      qty.setAttribute('aria-label', `${s.name}の個数`);
+      const row = el('div', { className: `loadRow${d.loaded ? ' on' : ''}${s.doneAt ? ' wasDone' : ''}` });
+      const sum = () => { $('loaderSum').textContent = loadText([...loadDraft.values()]); };
+      check.onchange = () => { d.loaded = check.checked; row.classList.toggle('on', d.loaded); sum(); };
+      // 個数は空のままでよい（空は1個）。打った数は 1〜999 にそろえる
+      qty.oninput = () => { d.blank = qty.value.trim() === ''; d.count = cleanQty(qty.value); sum(); };
+      qty.onblur = () => { if (!d.blank) qty.value = String(d.count); };
+      const step = (by) => { d.count = Math.max(1, Math.min(999, d.count + by)); d.blank = false; qty.value = String(d.count); sum(); };
+      const minus = el('button', { type: 'button', className: 'sub', textContent: '−' });
+      const plus = el('button', { type: 'button', className: 'sub', textContent: '＋' });
+      minus.setAttribute('aria-label', `${s.name}の個数を1つ減らす`);
+      plus.setAttribute('aria-label', `${s.name}の個数を1つ増やす`);
+      minus.onclick = () => step(-1);
+      plus.onclick = () => step(1);
+      row.append(el('label', {}, check, el('span', { className: 'nm', textContent: `${s.no}. ${s.name}` })), el('div', { className: 'qty' }, minus, qty, plus));
+      row.dataset.id = s.id;
+      rows.push(row);
+    }
+    $('loaderList').replaceChildren(...rows);
+    $('loaderSum').textContent = loadText([...loadDraft.values()]);
+  }
+  $('loadOpen').onclick = () => {
+    if (!day?.stops.length) return;
+    loadDraft = new Map(day.stops.map((s) => [s.id, { loaded: Boolean(s.loadAt), count: s.count ?? 1, blank: (s.count ?? 1) === 1 && !s.loadAt, loadAt: s.loadAt || '' }]));
+    drawLoader();
+    say('loaderMsg', '');
+    $('loaderSave').disabled = false;
+    lockPage();
+    $('loader').hidden = false;
+  };
+  function closeLoader() {
+    $('loader').hidden = true;
+    loadDraft = null;
+    unlockPage();
+  }
+  $('loaderCancel').onclick = closeLoader;
+  $('loaderAll').onclick = () => { for (const d of loadDraft.values()) d.loaded = true; drawLoader(); };
+  $('loaderSave').onclick = async () => {
+    if (!loadDraft) return;
+    // 変えたところだけ送る
+    const items = day.stops.filter((s) => {
+      const d = loadDraft.get(s.id);
+      return d && (d.loaded !== Boolean(s.loadAt) || d.count !== (s.count ?? 1));
+    }).map((s) => { const d = loadDraft.get(s.id); return { id: s.id, loaded: d.loaded, count: d.count, loadAt: d.loaded ? d.loadAt : '' }; });
+    if (!items.length) { closeLoader(); return; }
+    $('loaderSave').disabled = true;
+    say('loaderMsg', '保存しています…');
+    try {
+      const data = await api('day', { method: 'POST', body: { action: 'load', date: day.date, course: day.course, items } });
+      closeLoader();
+      showDay(data);
+      say('dayMsg', data.missing ? `積み込みを保存しました（${data.missing}件は、リストから無くなっていました）。` : '積み込みを保存しました。');
+    } catch (error) {
+      say('loaderMsg', `保存できませんでした（${error.message}）。もう一度「保存」を押してください。`, true);
+      $('loaderSave').disabled = false;
+    }
+  };
+
   function closeEditor() {
     $('editor').hidden = true;
     editorStop = null;
