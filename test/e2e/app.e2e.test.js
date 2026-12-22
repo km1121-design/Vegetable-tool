@@ -116,8 +116,8 @@ test('完了を押すと、返事を待たずにすぐ「完了（送信中）�
   // 返事が来ると（送信中）が消える
   await page.waitForFunction(() => !document.body.innerText.includes('送信中'), null, { timeout: 15000 });
   assert.equal((await doneRows(page)).length, 2);
-  assert.ok(line.some((u) => u.includes('甲　1/3')), `LINE の文: ${line.join(' | ')}`);
-  assert.ok(line.some((u) => u.includes('乙　2/3')));
+  assert.ok(line.some((u) => u.includes('甲　1/3　1個')), `LINE の文: ${line.join(' | ')}`);
+  assert.ok(line.some((u) => u.includes('乙　2/3　1個')));
   assert.deepEqual(errors, []);
   await ctx.close();
 });
@@ -287,7 +287,7 @@ test('「LINE の開き方」で共有メニューを選ぶと、共有メニュ
   await page.selectOption('#lineMode', 'share');
   await doneButtons(page).first().click();
   await page.waitForFunction(() => window.__shared.length === 1);
-  assert.equal(await page.evaluate(() => window.__shared[0]), '甲　1/2');
+  assert.equal(await page.evaluate(() => window.__shared[0]), '甲　1/2　1個');
   await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1 && !document.body.innerText.includes('送信中'));
   assert.equal(popups.length, 0);
   assert.equal(line.length, 0);
@@ -504,7 +504,7 @@ test('ほかのコースが先に読み込まれている日でも、いつも�
 
 test('積み込みチェック：積んだ店にチェック、個数は入れなければ1個。保存すると配送先に個数が出て、開き直しても残る', async () => {
   const date = '2030-04-09';
-  const { ctx, page, errors } = await open(date, ['積む店A', '積む店B', '積む店C']);
+  const { ctx, page, line, errors } = await open(date, ['積む店A', '積む店B', '積む店C']);
   assert.equal(await page.textContent('#loadSum'), '積み込み 0 / 3 件・合計 3 個');
   await page.click('#loadOpen');
   await page.waitForSelector('#loader:not([hidden])');
@@ -541,6 +541,12 @@ test('積み込みチェック：積んだ店にチェック、個数は入れ�
   await doneButtons(page).first().click();
   await page.waitForFunction(() => document.querySelectorAll('.stop.done').length === 1);
   assert.equal(await page.textContent('#loadSum'), '積み込み 3 / 3 件・合計 6 個');
+  // 完了の報告に、入れた個数が入る（まとめて完了も1行ずつ）
+  await page.waitForTimeout(300);
+  assert.ok(line.some((u) => u.includes('積む店A　1/3　3個')), `LINE の文: ${line.join(' | ')}`);
+  for (const box of await page.locator('.stop:not(.done) .pick input').all()) await box.check();
+  const bulk = decodeURIComponent(await page.getAttribute('#bulkDone', 'href'));
+  assert.ok(bulk.includes('積む店B　2/3　1個\n積む店C　3/3　2個'), bulk);
   assert.deepEqual(errors, []);
   await ctx.close();
 });
