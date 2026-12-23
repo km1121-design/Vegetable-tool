@@ -1362,56 +1362,57 @@ test('1便・2便が別々のリスト：便を選んで取り込むと、その
   assert.equal(all.data.stops.filter((s) => !s.doneAt).length, 4);
 });
 
-test('リストの無い日にコースを開くと（fill=1）、そのコースの前回の配送先が入る（同じ曜日を優先・急な追加は入れない・二重に入らない）', async () => {
+test('前回の配送先は自動では入らない。ボタン（copy=1）を押したときだけ入る（同じ曜日を優先・急な追加は入れない・二重に入らない）', async () => {
   const { tab } = loadAppsScript(USERS);
   const yamada = await signIn('1111');
   const today = route.jstNow().date;
   const shift = (n) => new Date(Date.parse(`${today}T00:00:00Z`) + n * 86400e3).toISOString().slice(0, 10);
   const C = 'コース表';
-  const q = (date, extra = '') => `/api/day?date=${date}${extra}`;
+  const get = (date, extra = '') => call(day, { token: yamada, method: 'GET', url: `/api/day?date=${date}${extra}` });
   const course = `&course=${encodeURIComponent(C)}`;
-  // 先週の同じ曜日に LIST_A、きのうに LIST_B（＋急な追加）
+  // 先週の同じ曜日に LIST_A（＋急な追加）、きのうに LIST_B
   const weekAgo = await call(day, { token: yamada, body: { action: 'save', date: shift(-7), course: C, items: LIST_A } });
   await call(day, { token: yamada, body: { action: 'save', date: shift(-1), course: C, items: LIST_B } });
   await call(day, { token: yamada, body: { action: 'add', date: shift(-7), course: C, stop: { id: 'add00077', name: '見本 急な店', address: '東京都見本1' } } });
   const before = tab('配送').rows.length;
 
-  // fill が無ければ入れない。過去の日にも入れない
-  assert.deepEqual((await call(day, { token: yamada, method: 'GET', url: q(today, course) })).data.stops, []);
-  assert.deepEqual((await call(day, { token: yamada, method: 'GET', url: q(shift(-3), `${course}&fill=1`) })).data.stops, []);
-  // コースを選ばずに開いたとき、いつものコース（prefer）でなければ入れない
-  assert.deepEqual((await call(day, { token: yamada, method: 'GET', url: q(today, '&fill=1') })).data.stops, []);
+  // 開くだけでは入らない。前の画面（fill=1）から開いても入らない。過去の日・コースの指定なしでは copy でも入らない
+  for (const q of [[today, course], [today, `${course}&fill=1`], [today, `&fill=1&prefer=${encodeURIComponent(C)}`], [shift(-3), `${course}&copy=1`], [today, '&copy=1']]) {
+    assert.deepEqual((await get(...q)).data.stops, [], q.join(' '));
+  }
   assert.equal(tab('配送').rows.length, before);
 
-  // コースを選んで開くと、先週の同じ曜日のリストが順番どおりに入る
-  const got = await call(day, { token: yamada, method: 'GET', url: q(today, `${course}&fill=1`) });
+  // ボタンを押すと、先週の同じ曜日のリストが順番どおりに入る。「読み込み済み」にはならない
+  const got = await get(today, `${course}&copy=1`);
   assert.deepEqual(got.data.filledFrom, { date: shift(-7), count: weekAgo.data.stops.length });
   assert.deepEqual(got.data.stops.map((s) => s.name), weekAgo.data.stops.map((s) => s.name));
   assert.deepEqual(got.data.stops.map((s) => s.note), weekAgo.data.stops.map((s) => s.note));
-  assert.ok(got.data.stops.every((s) => !s.doneAt && !s.added));
+  assert.ok(got.data.stops.every((s) => !s.doneAt && !s.added && /^f\d{8}/.test(s.id)));
   assert.deepEqual(got.data.listed, [C]);
+  assert.deepEqual(got.data.imported, []);
 
-  // 完了にしてからもう一度開いても、二重に入らず、完了も消えない
+  // もう一度押しても二重に入らず、完了も消えない
   await call(day, { token: yamada, body: { action: 'done', date: today, course: C, id: got.data.stops[0].id, done: true } });
-  const again = await call(day, { token: yamada, method: 'GET', url: q(today, `${course}&fill=1`) });
+  const again = await get(today, `${course}&copy=1`);
   assert.equal(again.data.filledFrom, undefined);
   assert.equal(again.data.stops.length, got.data.stops.length);
   assert.ok(again.data.stops[0].doneAt);
 
-  // その日の PDF を読み込むと置き換わる（完了にした店が新しいリストにあれば完了のまま）
+  // その日の PDF を読み込むと置き換わり、読み込み済みになる
   const saved = await call(day, { token: yamada, body: { action: 'save', date: today, course: C, items: LIST_B } });
   assert.equal(saved.data.stops.length, 4);
+  assert.ok(saved.data.stops.every((s) => !/^f\d{8}/.test(s.id)));
+  assert.deepEqual(saved.data.imported, [C]);
 
-  // 選ばずに開いたときは、今日の「いつものコース」（prefer）だけ入る。同じ曜日が無ければ、いちばん新しい日
-  await call(day, { token: yamada, body: { action: 'save', date: shift(-2), course: '日曜コース', items: LIST_B } });
-  const pref = await call(day, { token: yamada, method: 'GET', url: q(shift(1), `&fill=1&prefer=${encodeURIComponent('日曜コース')}`) });
-  assert.equal(pref.data.filledFrom, undefined, 'あしたの分は、選ばずに開いただけでは入れない');
-  const chosen = await call(day, { token: yamada, method: 'GET', url: q(shift(1), `&fill=1&course=${encodeURIComponent('日曜コース')}`) });
-  assert.deepEqual(chosen.data.filledFrom, { date: shift(-2), count: 4 });
+  // 完了の無い写しだけの日は、取り込みの確かめで「別のリストが入っています」と言わない
+  await get(shift(1), `${course}&copy=1`);
+  const pre = await call(day, { token: yamada, body: { action: 'preview', date: shift(1), course: C, items: LIST_A } });
+  assert.equal(pre.data.current, null);
+
   // 前回が無いコースは、何も入らない
-  const none = await call(day, { token: yamada, method: 'GET', url: q(shift(2), `&fill=1&course=${encodeURIComponent('水曜コース')}`) });
+  const none = await get(shift(2), `&copy=1&course=${encodeURIComponent('水曜コース')}`);
   assert.deepEqual(none.data.stops, []);
-  assert.equal(none.data.filledFrom, undefined);
+  assert.equal(none.data.noLast, true);
 });
 
 test('保存先のつなぎ口は呼ぶたびに作る（同時に来た別のリクエストのものを使い回さない）。思いがけない失敗は英語のまま出さない', async () => {

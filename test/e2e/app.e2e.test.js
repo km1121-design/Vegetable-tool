@@ -495,6 +495,9 @@ test('ほかのコースが先に読み込まれている日でも、いつも�
   await page.waitForFunction(() => document.querySelector('#pdfMsg')?.textContent.includes('保存しました'));
   assert.equal(await page.inputValue('#course'), '水曜コース');
   assert.deepEqual(await page.locator('.stop .name').allTextContents(), ['読み込んだ店A', '読み込んだ店B']);
+  // 読み込めたことが、配送先の上に出る
+  assert.equal(await page.textContent('#listState'), '✅ 3月12日のリスト読み込み済み（2件）');
+  assert.equal(await page.textContent('#dayMsg'), '読み取った 2件が、すべて配送先に入っています。');
   // 先に入っていたコース表のリストは、そのまま
   await page.selectOption('#course', 'コース表');
   await page.waitForFunction(() => [...document.querySelectorAll('.stop .name')].some((e) => e.textContent === '先に入った店'));
@@ -502,7 +505,7 @@ test('ほかのコースが先に読み込まれている日でも、いつも�
   await ctx.close();
 });
 
-test('積み込みチェック：積んだ店にチェック、個数は入れなければ1個。保存すると配送先に個数が出て、開き直しても残る', async () => {
+test('積み込みチェック：積んだ店にチェック、個数は入れなければ1個。自動で保存され、閉じると配送先に個数が出て、開き直しても残る', async () => {
   const date = '2030-04-09';
   const { ctx, page, line, errors } = await open(date, ['積む店A', '積む店B', '積む店C']);
   assert.equal(await page.textContent('#loadSum'), '積み込み 0 / 3 件・合計 3 個');
@@ -521,8 +524,9 @@ test('積み込みチェック：積んだ店にチェック、個数は入れ�
   // − は 1 より下がらない
   await rows.nth(1).getByText('−').click();
   assert.equal(await rows.nth(1).locator('.qty input').inputValue(), '1');
-  await page.click('#loaderSave');
-  await page.waitForFunction(() => document.querySelector('#dayMsg')?.textContent.includes('積み込みを保存しました'));
+  // 保存のボタンは無く、自動で保存される
+  await page.waitForFunction(() => document.querySelector('#loaderMsg')?.textContent.includes('自動で保存しました'));
+  await page.click('#loaderClose');
   assert.equal(await page.isHidden('#loader'), true);
   assert.equal(await page.textContent('#loadSum'), '積み込み 2 / 3 件・合計 6 個');
   const tags = () => page.locator('.stop').evaluateAll((els) => els.map((e) => [...e.querySelectorAll('.tag')].map((t) => t.textContent).filter((t) => t.startsWith('📦')).join('')));
@@ -536,7 +540,8 @@ test('積み込みチェック：積んだ店にチェック、個数は入れ�
   await page.click('#loadOpen');
   assert.equal(await page.locator('.loadRow').nth(0).locator('.qty input').inputValue(), '3');
   await page.click('#loaderAll');
-  await page.click('#loaderSave');
+  assert.equal(await page.textContent('#loaderAll'), '全部はずす');
+  await page.click('#loaderClose');
   await page.waitForFunction(() => document.querySelector('#loadSum')?.textContent === '積み込み 3 / 3 件・合計 6 個');
   await doneButtons(page).first().click();
   await page.waitForFunction(() => document.querySelectorAll('.stop.done').length === 1);
@@ -547,6 +552,70 @@ test('積み込みチェック：積んだ店にチェック、個数は入れ�
   for (const box of await page.locator('.stop:not(.done) .pick input').all()) await box.check();
   const bulk = decodeURIComponent(await page.getAttribute('#bulkDone', 'href'));
   assert.ok(bulk.includes('積む店B　2/3　1個\n積む店C　3/3　2個'), bulk);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('積み込みチェックの途中で閉じても、電波が切れても、アプリを落としても消えない。電波が戻ると自動でシートに保存する', async () => {
+  const date = '2030-04-10';
+  const { ctx, page, errors } = await open(date, ['消えない店A', '消えない店B']);
+  // 積み込みの保存だけ、電波が無いことにする
+  let online = false;
+  let sent = 0;
+  await page.route('**/api/day', (r) => {
+    if (!(r.request().postData() || '').includes('"load"')) return r.continue();
+    sent += 1;
+    return online ? r.continue() : r.abort();
+  });
+  await page.click('#loadOpen');
+  const rows = page.locator('.loadRow');
+  await rows.nth(0).locator('input[type=checkbox]').check();
+  await rows.nth(0).getByText('＋').click();
+  await page.waitForFunction(() => document.querySelector('#loaderMsg')?.textContent.includes('このスマホには残っている'));
+  // 閉じるを押さずにアプリを落とす → 開き直しても、チェックと個数は残っている
+  await page.reload();
+  await page.waitForSelector('#app:not([hidden])');
+  await pickDate(page, date);
+  assert.equal(await page.textContent('#loadSum'), '積み込み 1 / 2 件・合計 3 個（保存中…）');
+  assert.ok(sent >= 1);
+  // 電波が戻ると自動で送る
+  online = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForFunction(() => document.querySelector('#loadSum')?.textContent === '積み込み 1 / 2 件・合計 3 個');
+  // このスマホの控えを消して開き直しても（＝シートから読んでも）残っている
+  await page.evaluate(() => { localStorage.removeItem('enishi-loadbox'); localStorage.removeItem('enishi-day-cache'); });
+  await page.reload();
+  await page.waitForSelector('#app:not([hidden])');
+  await pickDate(page, date);
+  assert.equal(await page.textContent('#loadSum'), '積み込み 1 / 2 件・合計 3 個');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('リストの無い日は空で始まる。前回の配送先はボタンを押したときだけ入り、読み込んでいないことが分かる', async () => {
+  const shift = (n) => new Date(Date.now() + 9 * 3600e3 + n * 86400e3).toISOString().slice(0, 10);
+  const { ctx, page, errors } = await open(shift(40));
+  const course = '水曜コース';
+  const choose = async (date) => {
+    await pickDate(page, date);
+    await page.selectOption('#course', course);
+    await page.waitForFunction(() => !/読み込んでいます|確かめています/.test(document.querySelector('#dayMsg')?.textContent ?? ''));
+  };
+  await choose(shift(40));
+  // 前回のリスト（読み込んだもの）を用意する
+  await page.evaluate(async ([date, c]) => {
+    showDay(await api('day', { method: 'POST', body: { action: 'save', date, course: c, rows: [{ name: '前回の店', address: '東京都見本区9-1', note: '' }] } }));
+  }, [shift(40), course]);
+  assert.match(await page.textContent('#listState'), /^✅ .*読み込み済み（1件）$/);
+
+  await choose(shift(47));
+  assert.equal(await page.locator('.stop').count(), 0, '自動では入らない');
+  assert.equal(await page.isHidden('#listState'), true);
+  await page.click('#copyLast');
+  await page.waitForFunction(() => document.querySelectorAll('.stop').length === 1);
+  assert.match(await page.textContent('#listState'), /^⚠️ 出ているのは前回の配送先です（1件）。.*まだ読み込んでいません。$/);
+  assert.equal(await page.isHidden('#copyBox'), true);
+  assert.doesNotMatch(await page.locator('#course option:checked').textContent(), /読み込み済み/);
   assert.deepEqual(errors, []);
   await ctx.close();
 });

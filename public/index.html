@@ -78,7 +78,10 @@
   #loaderHelp { margin: 0; font-size: 13px; }
   #loaderSum { margin: 6px 0 0; font-weight: 700; }
   #loader .row > button { white-space: nowrap; }
-  #loaderMsg:empty { display: none; }
+  #loaderMsg { margin: 8px 0 0; min-height: 1.6em; }
+  #listState { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); font-weight: 700; }
+  #listState.ok { border-color: #2e7d32; }
+  #listState.warn { border-color: #c77700; }
   #loaderList { overflow-y: auto; -webkit-overflow-scrolling: touch; flex: 1 1 auto; min-height: 0; margin: 8px 0; border-top: 1px solid var(--line); }
   #loaderList .runHead { font-size: 13px; font-weight: 700; color: var(--muted); padding: 8px 0 2px; }
   .loadRow { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
@@ -174,7 +177,9 @@
 
     <section>
       <h2>配送先 <span class="muted" id="progress"></span></h2>
+      <p id="listState" hidden></p>
       <p class="msg" id="dayMsg"></p>
+      <p id="copyBox" hidden><button type="button" class="plain" id="copyLast">前回の配送先を入れる</button></p>
       <p class="msg" id="undoRow" hidden><span id="undoText"></span> <button class="plain" id="undoLast">まとめて取り消す</button></p>
       <div class="back" id="backCard" hidden></div>
       <div id="loadBar" hidden><button type="button" id="loadOpen" class="sub">📦 積み込みチェック</button><span class="muted" id="loadSum"></span></div>
@@ -246,10 +251,10 @@
   <div id="loader" hidden role="dialog" aria-modal="true" aria-labelledby="loaderTitle">
     <div class="sheet">
       <p class="big" id="loaderTitle">積み込みチェック</p>
-      <p class="muted" id="loaderHelp">積んだ店にチェックを付けます。個数は、入れなければ1個です。</p>
+      <p class="muted" id="loaderHelp">積んだ店にチェックを付けます。個数は、入れなければ1個です。付けるたびに自動で保存します。</p>
       <p id="loaderSum"></p>
       <div id="loaderList"></div>
-      <div class="row"><button type="button" id="loaderSave">保存</button><button type="button" id="loaderAll" class="sub">全部チェック</button><button type="button" id="loaderCancel" class="sub">やめる</button></div>
+      <div class="row"><button type="button" id="loaderClose">閉じる</button><button type="button" id="loaderAll" class="sub">全部チェック</button></div>
       <p class="msg" id="loaderMsg"></p>
     </div>
   </div>
@@ -333,7 +338,7 @@
     // 配送先を先に。日当の表はそのあとで（シートへの呼び出しを重ねない）
     // 前に送れなかった完了があれば、読み込んだあとに送り直す
     markWaiting();
-    loadDay({ fromStart: true }).finally(() => { flushOutbox(); loadPay(); });
+    loadDay({ fromStart: true }).finally(() => { flushOutbox(); flushLoads(); loadPay(); });
   }
 
   function logout() {
@@ -404,8 +409,7 @@
     try {
       // コースを選んでいないときは、この端末で最後に選んだコースにその日のリストがあれば、サーバーがそちらを開く
       const mine = storage.get(courseKey());
-      // fill：開いたコースにその日のリストが無ければ、サーバーが前回の配送先を入れる
-      const q = new URLSearchParams({ date, fill: '1', ...(wantCourse ? { course: wantCourse } : mine ? { prefer: mine, ...(storage.get(`${courseKey()}:day`) === date ? { chosen: '1' } : {}) } : {}) });
+      const q = new URLSearchParams({ date, ...(wantCourse ? { course: wantCourse } : mine ? { prefer: mine, ...(storage.get(`${courseKey()}:day`) === date ? { chosen: '1' } : {}) } : {}) });
       const data = await api(`day?${q}`);
       if (ticket !== dayLoads) return; // 途中で日付やコースを変えた
       // 読んでいる間に完了などを送った：この読み込みは古いかもしれないので使わず、送信が落ち着いてから読み直す
@@ -420,10 +424,7 @@
       showDay(data);
       if (quiet) window.scrollTo(0, y); else if (early) window.scrollTo(0, y); else if (fromStart) restoreScroll(data);
       if (quiet) return;
-      if (data.filledFrom) {
-        const [, m, d] = data.filledFrom.date.split('-').map(Number);
-        say('dayMsg', `前回（${m}月${d}日）の配送先 ${data.filledFrom.count}件を入れました。その日の配送リスト（PDF・写真）を読み込むと、置き換わります。`);
-      } else if ($('dayMsg').textContent === '最新の内容を確かめています…' || $('dayMsg').textContent === '読み込んでいます…') say('dayMsg', '');
+      if ($('dayMsg').textContent === '最新の内容を確かめています…' || $('dayMsg').textContent === '読み込んでいます…') say('dayMsg', '');
     } catch (error) {
       if (ticket !== dayLoads || quiet) return;
       say('dayMsg', early ? `前に見た内容を出しています（${error.message}）` : error.message, true);
@@ -431,11 +432,12 @@
   }
 
   function showDay(data, { keep = false } = {}) {
+    applyLoads(data); // まだ保存できていない積み込みのチェックを重ねる
     day = data;
     if (!keep) saveDayCache(data);
     // コースの選び方：その日に読み込んだリストがあるコースには「（読み込み済み）」を付ける（同じ日に別のコースも走れる）
     const course = $('course');
-    const listed = new Set(data.listed ?? []);
+    const listed = new Set(data.imported ?? data.listed ?? []);
     course.replaceChildren(...data.courses.map((c) => el('option', { value: c, textContent: listed.has(c) ? `${c}（読み込み済み）` : c })));
     course.value = data.course;
     wantCourse = data.course;
@@ -447,6 +449,9 @@
     renderBack(data);
     renderRoutes(data);
     renderLoadBar(data);
+    renderListState(data);
+    // 積み込みチェックを開いている間にリストが入れ替わったら、描き直す
+    if (!$('loader').hidden && loaderIds !== data.stops.map((s) => s.id).join()) drawLoader();
 
     $('stops').replaceChildren(...data.stops.map((s0) => {
       // 送っている途中の完了は、押した時刻で先に完了として出す（取り消しなら未完了として出す）
@@ -833,28 +838,116 @@
   const loadText = (list) => `積み込み ${list.filter((x) => x.loaded).length} / ${list.length} 件・合計 ${list.reduce((n, x) => n + x.count, 0)} 個`;
   function renderLoadBar(data) {
     $('loadBar').hidden = !data.stops.length;
-    $('loadSum').textContent = data.stops.length ? loadText(data.stops.map((s) => ({ loaded: Boolean(s.loadAt), count: s.count ?? 1 }))) : '';
+    const waiting = myLoads().length ? '（保存中…）' : '';
+    $('loadSum').textContent = data.stops.length ? `${loadText(loadList(data))}${waiting}` : '';
   }
-  /** 画面で直している途中の内容（配送ID → { loaded, count }）。保存を押すまでシートには書かない。 */
-  let loadDraft = null;
-  const cleanQty = (value) => { const n = Math.floor(Number(String(value ?? '').normalize('NFKC').trim())); return Number.isFinite(n) && n >= 1 ? Math.min(n, 999) : 1; };
+  const loadList = (data) => data.stops.map((s) => ({ loaded: Boolean(s.loadAt), count: s.count ?? 1 }));
+
+  /*
+   * 自動保存：チェックや個数を変えるたびに、まずこのスマホに残し（LOADBOX）、少し待ってまとめてシートへ送る。
+   * 閉じても、アプリを落としても、電波が切れても消えない。送れなかった分は、あとで自動で送り直す。
+   */
+  const LOADBOX = 'enishi-loadbox';
+  let loadBox = [];
+  try { loadBox = JSON.parse(storage.get(LOADBOX) || '[]'); if (!Array.isArray(loadBox)) loadBox = []; } catch { loadBox = []; }
+  const keepLoads = () => storage.set(LOADBOX, loadBox.length ? JSON.stringify(loadBox) : null);
+  const myLoads = () => { const me = userName(); return me ? loadBox.filter((o) => o.user === me) : []; };
+  let loadSeq = 0;
+  let loadTimer = 0;
+  let loadWait = 5000;
+  let loadFlight = null;
+  /** まだシートに届いていない分を、画面の内容に重ねる。 */
+  function applyLoads(data) {
+    const mine = new Map(myLoads().filter((o) => o.date === data.date).map((o) => [o.id, o]));
+    if (!mine.size) return;
+    for (const s of data.stops) {
+      const o = mine.get(s.id);
+      if (o) { s.loadAt = o.loadAt; s.count = o.count; }
+    }
+  }
+  function setLoad(id, loaded, count) {
+    const s = day?.stops.find((x) => x.id === id);
+    if (!s) return;
+    s.loadAt = loaded ? s.loadAt || nowHM() : '';
+    s.count = count;
+    const user = userName();
+    loadBox = loadBox.filter((o) => !(o.user === user && o.id === id));
+    loadBox.push({ user, date: day.date, course: day.course, id, loaded, count, loadAt: s.loadAt, rev: `${Date.now()}-${loadSeq += 1}` });
+    keepLoads();
+    renderLoadBar(day);
+    say('loaderMsg', '保存しています…');
+    clearTimeout(loadTimer);
+    loadTimer = setTimeout(flushLoads, 800);
+  }
+  /** 残っている分を送る。全部送れたら true。 */
+  function flushLoads() {
+    clearTimeout(loadTimer);
+    loadFlight ??= sendLoads().finally(() => { loadFlight = null; if (day) renderLoadBar(day); });
+    return loadFlight;
+  }
+  async function sendLoads() {
+    let sent = false;
+    for (;;) {
+      const mine = myLoads();
+      if (!mine.length) {
+        if (sent) say('loaderMsg', '✓ 自動で保存しました。');
+        loadWait = 5000;
+        return true;
+      }
+      const { date, course } = mine[0];
+      const batch = mine.filter((o) => o.date === date && o.course === course).slice(0, 200);
+      const revs = new Set(batch.map((o) => o.rev));
+      // 送っている間に変えた分（rev が違う）は残して、次に送る
+      const drop = () => { loadBox = loadBox.filter((o) => !revs.has(o.rev)); keepLoads(); dayWrites += 1; };
+      try {
+        const data = await api('day', { method: 'POST', keepalive: true, timeout: 20000, body: { action: 'load', date, course, items: batch.map(({ id, loaded, count, loadAt }) => ({ id, loaded, count, loadAt })) } });
+        if (!Array.isArray(data?.stops)) throw new Error('返事を読めませんでした');
+        drop();
+        sent = true;
+        if (data.missing) { say('dayMsg', `積み込みの ${data.missing}件は、リストが入れ替わっていて保存できませんでした。積み込みチェックを確かめてください。`, true); loadDay({ quiet: true }); }
+      } catch (error) {
+        if (refused(error)) {
+          drop();
+          say('dayMsg', `積み込みを保存できませんでした（${error.message}）。積み込みチェックを確かめてください。`, true);
+          loadDay({ quiet: true });
+          continue;
+        }
+        say('loaderMsg', 'まだシートに保存できていません。このスマホには残っているので、電波が戻ると自動で保存します。', true);
+        loadTimer = setTimeout(flushLoads, loadWait);
+        loadWait = Math.min(loadWait * 2, 60000);
+        return false;
+      }
+    }
+  }
+  /** リストを入れ替える前に、積み込みを先に保存する（入れ替えると行が変わり、送れなくなるため）。 */
+  async function settleLoads() {
+    if (myLoads().length && !(await flushLoads())) throw new Error('積み込みチェックをまだ保存できていません。電波のよい所で、もう一度押してください。');
+  }
+
+  let loaderIds = '';
   function drawLoader() {
     const rows = [];
     let run = null;
+    loaderIds = day.stops.map((s) => s.id).join();
+    const sum = () => {
+      const list = loadList(day);
+      $('loaderSum').textContent = loadText(list);
+      $('loaderAll').textContent = list.length && list.every((x) => x.loaded) ? '全部はずす' : '全部チェック';
+    };
     for (const s of day.stops) {
-      const d = loadDraft.get(s.id);
+      const d = { loaded: Boolean(s.loadAt), count: s.count ?? 1, blank: (s.count ?? 1) === 1 && !s.loadAt };
       if ((s.run ?? '') !== run) { run = s.run ?? ''; if (run) rows.push(el('div', { className: 'runHead', textContent: run })); }
       const check = el('input', { type: 'checkbox', checked: d.loaded });
       check.setAttribute('aria-label', `${s.name}を積んだ`);
       const qty = el('input', { type: 'text', inputMode: 'numeric', value: d.blank ? '' : String(d.count), placeholder: '1' });
       qty.setAttribute('aria-label', `${s.name}の個数`);
       const row = el('div', { className: `loadRow${d.loaded ? ' on' : ''}${s.doneAt ? ' wasDone' : ''}` });
-      const sum = () => { $('loaderSum').textContent = loadText([...loadDraft.values()]); };
-      check.onchange = () => { d.loaded = check.checked; row.classList.toggle('on', d.loaded); sum(); };
+      const save = () => { setLoad(s.id, d.loaded, d.count); sum(); };
+      check.onchange = () => { d.loaded = check.checked; row.classList.toggle('on', d.loaded); save(); };
       // 個数は空のままでよい（空は1個）。打った数は 1〜999 にそろえる
-      qty.oninput = () => { d.blank = qty.value.trim() === ''; d.count = cleanQty(qty.value); sum(); };
+      qty.oninput = () => { d.blank = qty.value.trim() === ''; d.count = cleanQty(qty.value); save(); };
       qty.onblur = () => { if (!d.blank) qty.value = String(d.count); };
-      const step = (by) => { d.count = Math.max(1, Math.min(999, d.count + by)); d.blank = false; qty.value = String(d.count); sum(); };
+      const step = (by) => { d.count = Math.max(1, Math.min(999, d.count + by)); d.blank = false; qty.value = String(d.count); save(); };
       const minus = el('button', { type: 'button', className: 'sub', textContent: '−' });
       const plus = el('button', { type: 'button', className: 'sub', textContent: '＋' });
       minus.setAttribute('aria-label', `${s.name}の個数を1つ減らす`);
@@ -866,42 +959,69 @@
       rows.push(row);
     }
     $('loaderList').replaceChildren(...rows);
-    $('loaderSum').textContent = loadText([...loadDraft.values()]);
+    sum();
   }
+  const cleanQty = (value) => { const n = Math.floor(Number(String(value ?? '').normalize('NFKC').trim())); return Number.isFinite(n) && n >= 1 ? Math.min(n, 999) : 1; };
   $('loadOpen').onclick = () => {
     if (!day?.stops.length) return;
-    loadDraft = new Map(day.stops.map((s) => [s.id, { loaded: Boolean(s.loadAt), count: s.count ?? 1, blank: (s.count ?? 1) === 1 && !s.loadAt, loadAt: s.loadAt || '' }]));
     drawLoader();
     say('loaderMsg', '');
-    $('loaderSave').disabled = false;
     lockPage();
     $('loader').hidden = false;
   };
-  function closeLoader() {
+  $('loaderClose').onclick = () => {
     $('loader').hidden = true;
-    loadDraft = null;
     unlockPage();
+    flushLoads(); // 待たずに送る。画面は先に進めてよい
+    if (day) showDay(day, { keep: true });
+  };
+  $('loaderAll').onclick = () => {
+    const off = day.stops.every((s) => s.loadAt);
+    if (off && !confirm('全部の店の積み込みチェックをはずしますか？')) return;
+    for (const s of [...day.stops]) if (Boolean(s.loadAt) === off) setLoad(s.id, !off, s.count ?? 1);
+    drawLoader();
+  };
+
+  /* ---------- その日のリストを読み込めているか ---------- */
+
+  /** 前回の配送先の写し（ボタンで入れた行）。 */
+  const isCopied = (s) => /^f\d{8}/.test(s.id);
+  /** 配送先の上にいつも出す：その日の配送リストを読み込み済みか、前回の写しのままか。 */
+  function renderListState(data) {
+    const copied = data.stops.filter((s) => isCopied(s) && !s.added);
+    const added = data.stops.filter((s) => s.added);
+    const got = data.stops.filter((s) => !s.added && !isCopied(s));
+    const [, m, d] = data.date.split('-').map(Number);
+    const runs = [...new Set(got.map((s) => s.run).filter(Boolean))];
+    const byRun = runs.length ? `：${runs.map((r) => `${r} ${got.filter((s) => s.run === r).length}件`).join('・')}` : '';
+    const plus = added.length ? `＋急な追加 ${added.length}件` : '';
+    let text = '';
+    if (got.length && copied.length) text = `⚠️ ${m}月${d}日のリスト ${got.length}件を読み込み済み${byRun}。残りの ${copied.length}件は前回の配送先のままです。`;
+    else if (got.length) text = `✅ ${m}月${d}日のリスト読み込み済み（${got.length}件${byRun}）${plus}`;
+    else if (copied.length) text = `⚠️ 出ているのは前回の配送先です（${copied.length}件）。${m}月${d}日のリストは、まだ読み込んでいません。`;
+    else if (added.length) text = `⚠️ ${m}月${d}日のリストは、まだ読み込んでいません（急な追加 ${added.length}件だけ）。`;
+    $('listState').hidden = !text;
+    $('listState').textContent = text;
+    $('listState').className = text.startsWith('✅') ? 'ok' : 'warn';
+    $('copyBox').hidden = data.stops.length > 0 || data.date < today();
   }
-  $('loaderCancel').onclick = closeLoader;
-  $('loaderAll').onclick = () => { for (const d of loadDraft.values()) d.loaded = true; drawLoader(); };
-  $('loaderSave').onclick = async () => {
-    if (!loadDraft) return;
-    // 変えたところだけ送る
-    const items = day.stops.filter((s) => {
-      const d = loadDraft.get(s.id);
-      return d && (d.loaded !== Boolean(s.loadAt) || d.count !== (s.count ?? 1));
-    }).map((s) => { const d = loadDraft.get(s.id); return { id: s.id, loaded: d.loaded, count: d.count, loadAt: d.loaded ? d.loadAt : '' }; });
-    if (!items.length) { closeLoader(); return; }
-    $('loaderSave').disabled = true;
-    say('loaderMsg', '保存しています…');
+  $('copyLast').onclick = async () => {
+    const date = $('date').value;
+    const course = curCourse();
+    if (!confirm(`${date}（${course}）に、前回の配送先を入れます。よろしいですか？`)) return;
+    $('copyLast').disabled = true;
+    say('dayMsg', '前回の配送先を入れています…');
     try {
-      const data = await api('day', { method: 'POST', body: { action: 'load', date: day.date, course: day.course, items } });
-      closeLoader();
+      const data = await api(`day?${new URLSearchParams({ date, course, copy: '1' })}`);
+      if (date !== $('date').value || course !== curCourse()) return;
       showDay(data);
-      say('dayMsg', data.missing ? `積み込みを保存しました（${data.missing}件は、リストから無くなっていました）。` : '積み込みを保存しました。');
+      const from = data.filledFrom;
+      if (from) say('dayMsg', `前回（${Number(from.date.slice(5, 7))}月${Number(from.date.slice(8))}日）の配送先 ${from.count}件を入れました。リストが届いたら読み込んでください。置き換わります。`);
+      else if (data.noLast) say('dayMsg', `「${course}」には、前回の配送先がありません。`, true);
     } catch (error) {
-      say('loaderMsg', `保存できませんでした（${error.message}）。もう一度「保存」を押してください。`, true);
-      $('loaderSave').disabled = false;
+      say('dayMsg', error.message, true);
+    } finally {
+      $('copyLast').disabled = false;
     }
   };
 
@@ -1590,6 +1710,7 @@
     $('pdfOrderBtn').disabled = true;
     say('pdfMsg', 'PDF の順番に戻しています…');
     try {
+      await settleLoads();
       const { date, course, src } = lastSaved;
       showDay(await api('day', { method: 'POST', body: { action: 'save', date, course, ...src, pdfOrder: true } }));
       say('pdfMsg', 'PDF の順番に戻しました。完了と急な追加はそのままです。');
@@ -1612,15 +1733,20 @@
     const plain = run
       ? `${$('date').value}（${course}）の${run}を、読み込んだ内容に置き換えます。${other}と、完了にした分はそのまま残ります。よろしいですか？`
       : `${$('date').value}（${course}）の配送先を、読み込んだ内容に置き換えます。完了にした分はそのまま残ります。よろしいですか？`;
-    const hasRunNow = run ? (day?.stops ?? []).some((s) => (s.run ?? '') === run) : (day?.stops ?? []).length > 0;
+    // 前回の写しだけなら、置き換えてよいので聞かない
+    const hasRunNow = (day?.stops ?? []).some((s) => (!run || (s.run ?? '') === run) && (!isCopied(s) || s.doneAt));
     if (warn.length && !confirm(`${warn.join('\n')}\n\nこのまま ${course} に読み込みますか？`)) return;
     if (!warn.length && hasRunNow && !confirm(plain)) return;
     $('saveList').disabled = true;
     say('pdfMsg', '保存しています…');
     try {
+      await settleLoads();
       const data = await api('day', { method: 'POST', body: { action: 'save', date: $('date').value, course, run, ...pdfItems } });
       showDay(data);
       rememberCourse(course);
+      // 読み取った店が、保存したあとのリストに全部入っているかを突き合わせる
+      const wanted = lastPreview?.stops ?? [];
+      const lost = wanted.filter((w) => !data.stops.some((s) => s.name === w.name));
       lastPreview = null;
       // 並び順の標準（前に入れ替えた順番）で並べ替えたときは知らせて、PDF の順番に戻せるようにする
       lastSaved = data.reordered ? { date: $('date').value, course, src: { ...pdfItems, run } } : null;
@@ -1633,7 +1759,9 @@
       $('preview').hidden = true;
       $('pdf').value = '';
       pdfItems = null;
-      say('dayMsg', '');
+      if (lost.length) say('dayMsg', `読み取った ${wanted.length}件のうち ${lost.length}件が配送先に入っていません（${lost.map((s) => s.name).join('、')}）。もう一度読み込んでください。`, true);
+      else say('dayMsg', wanted.length ? `読み取った ${wanted.length}件が、すべて配送先に入っています。${data.reordered ? '順番は、前に入れ替えた順番に合わせました。' : ''}` : '');
+      $('progress').closest('section').scrollIntoView({ block: 'start' });
     } catch (error) {
       say('pdfMsg', error.message, true);
     } finally {
@@ -1670,6 +1798,7 @@
     say('addMsg', '追加しています…');
     $('addBtn').disabled = true;
     try {
+      await settleLoads();
       const id = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
       showDay(await api('day', { method: 'POST', body: { action: 'add', date: $('date').value, course: curCourse(), at: $('addAfter').value.trim(), stop: { id, name: $('addName').value, address: $('addAddress').value, note: $('addNote').value } } }));
       say('addMsg', '追加しました。');
@@ -1873,19 +2002,20 @@
   resumeLogin();
   // しばらく閉じていたアプリを前に戻したときも延ばす（半日に1回まで）
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') saveScroll();
+    if (document.visibilityState === 'hidden') { saveScroll(); flushLoads(); }
     if (document.visibilityState === 'hidden') hiddenAt = Date.now();
     if (document.visibilityState === 'visible') {
       closeLineWin();
       // LINE などに切り替えている間に止まった送信は、待たずに打ち切って送り直す
       for (const { ctrl, at } of inFlight.values()) if (at <= hiddenAt) ctrl.abort();
       setTimeout(flushOutbox, 300);
+      setTimeout(flushLoads, 300);
     }
     if (document.visibilityState === 'visible' && Date.now() - lastResume > 12 * 3600e3) resumeLogin();
   });
   window.addEventListener('pagehide', saveScroll);
   window.addEventListener('focus', closeLineWin);
-  window.addEventListener('online', () => { retryWait = 5000; flushOutbox(); });
+  window.addEventListener('online', () => { retryWait = 5000; flushOutbox(); flushLoads(); });
 </script>
 </body>
 </html>
