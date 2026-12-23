@@ -4,6 +4,9 @@
 
 export const newStopId = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
+/** 前回の配送先の写しか（api/day の copy=1 で入れた行。ID が「f＋日付」で始まる）。 */
+export const isCopied = (s) => /^f\d{8}/.test(String(s?.id ?? ''));
+
 const sameKey = (s) => `${s.name}|${s.address}`;
 const renumber = (list) => list.map((s, i) => ({ ...s, order: i + 1 }));
 
