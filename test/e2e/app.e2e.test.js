@@ -619,3 +619,79 @@ test('リストの無い日は空で始まる。前回の配送先はボタン�
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('完了の取り消しは、返事を待たずにすぐ未完に戻る。すぐ完了に押し直しても、最後に押したほうがシートに残る', async () => {
+  const { ctx, page, errors } = await open('2030-03-05', ['甲', '乙']);
+  await doneButtons(page).first().click();
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1 && !document.body.innerText.includes('送信中'));
+  await holdDone(page, 2500);
+  // 取り消し：返事（2.5秒後）を待たずに戻り、件数と「次にやること」も戻る
+  await page.click('#undoOneBtn');
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 0, null, { timeout: 600 });
+  assert.match(await page.textContent('#progress'), /完了 0 \/ 2 件/);
+  assert.match(await page.textContent('#nextCard .name'), /甲/);
+  assert.match(await page.textContent('#dayMsg'), /「甲」の完了を取り消しました/);
+  // 取り消しを送っている途中で、もう一度完了にして、また取り消して、完了にする
+  await doneButtons(page).first().click();
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1, null, { timeout: 600 });
+  await page.click('#undoOneBtn');
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 0, null, { timeout: 600 });
+  await doneButtons(page).first().click();
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 1 && !document.body.innerText.includes('送信中'), null, { timeout: 15000 });
+  assert.equal(await page.evaluate(() => localStorage.getItem('enishi-outbox')), null);
+  await page.reload();
+  await page.waitForSelector('#app:not([hidden])');
+  await pickDate(page, '2030-03-05');
+  await page.waitForFunction(() => document.querySelectorAll('.stop').length === 2);
+  assert.equal((await doneRows(page)).length, 1);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('電波が無いときの取り消しも、すぐ未完に戻る。電波が戻ると、古い完了に打ち消されずに取り消しが残る', async () => {
+  const { ctx, page, errors } = await open('2030-03-06', ['甲']);
+  await ctx.setOffline(true);
+  await doneButtons(page).first().click();
+  await page.waitForFunction(() => document.querySelector('#dayMsg').textContent.includes('完了をまだ送れていません'));
+  await page.click('#undoOneBtn');
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 0, null, { timeout: 600 });
+  await page.waitForFunction(() => document.querySelector('#nextMsg').textContent.includes('取り消しをまだ送れていません'));
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('enishi-outbox')).map((o) => o.done).join()), 'false');
+  await ctx.setOffline(false);
+  await page.waitForFunction(() => localStorage.getItem('enishi-outbox') === null, null, { timeout: 15000 });
+  assert.equal(await doneButtons(page).count(), 1);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('「次にやること」に次の1件だけが出る。続けて触れても次の店まで完了にならない。次でない店は、もう一度押すまで LINE を開かない', async () => {
+  const { ctx, page, line, errors } = await open('2030-03-07', ['甲', '乙', '丙', '丁']);
+  const btn = page.locator('#nextCard a.good');
+  assert.equal(await btn.textContent(), '「甲」を完了 → LINE');
+  await page.waitForTimeout(1100);
+  await btn.click();
+  await page.waitForFunction(() => document.querySelector('#nextCard a.good').textContent.includes('乙'));
+  await btn.click(); // 続けて触れた
+  await page.waitForTimeout(400);
+  assert.equal((await doneRows(page)).length, 1);
+  assert.equal(line.length, 1);
+  // 一覧の丁（次は乙）：1回目は確かめるだけ、2回目で完了
+  const row = page.locator('.stop', { has: page.locator('.name', { hasText: '丁' }) });
+  await row.locator('.acts a').nth(1).click();
+  assert.equal(await row.locator('.acts a').nth(1).textContent(), 'もう一度押して完了');
+  assert.match(await row.locator('.askNote').textContent(), /次の店は「乙」です。「丁」で合っていれば/);
+  await page.waitForTimeout(600);
+  assert.equal(line.length, 1);
+  await row.locator('.acts a').nth(1).click();
+  await page.waitForFunction(() => document.querySelectorAll('.stop .fold').length === 2);
+  assert.ok(line.some((u) => u.includes('丁　2/4　1個')), line.join(' | '));
+  assert.match(await btn.textContent(), /乙/);
+  for (const name of ['乙', '丙']) {
+    await page.waitForFunction((n) => document.querySelector('#nextCard a.good')?.textContent.includes(n), name);
+    await page.waitForTimeout(1100);
+    await btn.click();
+  }
+  await page.waitForFunction(() => document.querySelector('#nextCard').textContent.includes('全部完了しました'));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
