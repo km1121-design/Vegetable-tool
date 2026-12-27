@@ -99,6 +99,51 @@ function joinLine(items) {
 const joinLines = (items, sep) => groupLines(items).map((line) => joinLine(line.items)).filter(Boolean).join(sep);
 
 /**
+ * 表の1つのらん（備考）の行を、店ごとに分ける。表の文字は上下の真ん中にそろうので、
+ * 店の高さと、その店に付けた行の真ん中とのずれが、全体でいちばん小さくなる分け方を選ぶ（順番は入れ替えない）。
+ * rows・lines は上から順。返り値：lines と同じ並びの、付ける先の row。
+ */
+export function splitByCenter(rows, lines) {
+  if (!rows.length) return lines.map(() => null);
+  const sum = [0];
+  for (const l of lines) sum.push(sum.at(-1) + l.y);
+  // 行 from〜to-1 を row に付けたときのずれ。同じなら近いほうを選ぶ
+  const cost = (row, from, to) => {
+    if (from === to) return 0;
+    let far = 0;
+    for (let i = from; i < to; i += 1) far += Math.abs(lines[i].y - row.y);
+    return (to - from) * Math.abs((sum[to] - sum[from]) / (to - from) - row.y) + far * 0.01;
+  };
+  // best[n]：ここまでの店で、上から n 行を分けたときの最小のずれ
+  let best = lines.map(() => Infinity);
+  best = [0, ...best];
+  const cuts = [];
+  for (const row of rows) {
+    const next = best.map(() => Infinity);
+    const cut = best.map(() => 0);
+    for (let to = 0; to <= lines.length; to += 1) {
+      for (let from = 0; from <= to; from += 1) {
+        const c = best[from] + (best[from] < next[to] ? cost(row, from, to) : 0);
+        if (c < next[to]) { next[to] = c; cut[to] = from; }
+      }
+    }
+    best = next;
+    cuts.push(cut);
+  }
+  const out = new Array(lines.length);
+  let to = lines.length;
+  for (let r = rows.length - 1; r >= 0; r -= 1) {
+    const from = cuts[r][to];
+    for (let i = from; i < to; i += 1) out[i] = rows[r];
+    to = from;
+  }
+  return out;
+}
+
+/** 店の名前の列の見出し。配送リストによって書き方が違う（両方あるときは前のものを使う）。 */
+const NAME_HEADS = ['会社名', '店舗名', '店名', '納品先', '配送先'];
+
+/**
  * pdf.js で取り出した文字（{p: ページ, x, y: 上からの位置, w: 幅, s: 文字}）から配送先を組み立てる。
  * 見出しの「会社名・住所・備考」の位置を列の中心とし、会社名の列に文字がある高さを1件とする。
  * 返り値 {stops: [{order, run, name, address, note, checked}], checked: ✔の数, error?}
@@ -118,16 +163,17 @@ export function parseListItems(rawItems) {
     const lines = groupLines(onPage);
     const headerLine = lines.find((line) => {
       const text = line.items.map((i) => i.s).join('');
-      return text.includes('会社名') && text.includes('住所');
+      return NAME_HEADS.some((w) => text.includes(w)) && text.includes('住所');
     });
     if (!headerLine) continue;
 
     const center = (i) => i.x + i.w / 2;
     const head = (word) => headerLine.items.find((i) => i.s.includes(word));
     // 見出しの文字が1字ずつに分かれている PDF などは位置が取れないので、この頁は読まない（落ちずに分かる文を返す）
-    if (!head('会社名') || !head('住所')) continue;
+    const nameHead = NAME_HEADS.map(head).find(Boolean);
+    if (!nameHead || !head('住所')) continue;
     found = true;
-    const nameX = center(head('会社名'));
+    const nameX = center(nameHead);
     const addrX = center(head('住所'));
     const noteX = head('備考') ? center(head('備考')) : addrX + (addrX - nameX);
     const nameAddr = (nameX + addrX) / 2;
@@ -173,7 +219,15 @@ export function parseListItems(rawItems) {
       return best;
     };
     for (const item of cols.addr) nearest(item.y)?.addr.push(item);
-    for (const item of cols.note) nearest(item.y)?.note.push(item);
+    // 備考は行の多い店があるので、近い順ではなく「その店の高さが、備考のかたまりの真ん中になる」ように分ける。
+    // 区切り（1便・2便）はまたがない
+    const zoneOf = (y) => sectionYs.filter((sy) => sy < y).length;
+    const noteLines = groupLines(cols.note);
+    for (const zone of new Set(noteLines.map((l) => zoneOf(l.y)))) {
+      const zoneRows = rows.filter((row) => zoneOf(row.y) === zone);
+      const zoneLines = noteLines.filter((l) => zoneOf(l.y) === zone);
+      splitByCenter(zoneRows, zoneLines).forEach((row, i) => row?.note.push(...zoneLines[i].items));
+    }
     for (const item of cols.check) { const row = nearest(item.y); if (row && Math.abs(row.y - item.y) <= 6) row.checked = true; }
 
     // 結合されたセル（2件で1つの住所欄など）：住所が空の件は、住所欄が自分の側へはみ出している隣の件と同じにする
@@ -201,7 +255,7 @@ export function parseListItems(rawItems) {
     }
   }
 
-  if (!found) return { stops: [], checked: 0, error: '配送リストの見出し（会社名・住所・備考）が見つかりませんでした。PDF を確かめてください。' };
+  if (!found) return { stops: [], checked: 0, error: '配送リストの見出し（会社名または店舗名・住所・備考）が見つかりませんでした。PDF を確かめてください。' };
   if (!stops.length) return { stops: [], checked: 0, error: '配送先を読み取れませんでした。PDF を確かめてください。' };
 
   stops.forEach((stop, i) => { stop.order = i + 1; });
