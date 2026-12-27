@@ -695,3 +695,14 @@ test('「次にやること」に次の1件だけが出る。続けて触れて�
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('「次にやること」にも、注意点が省略されずに最初から出る', async () => {
+  const { ctx, page, errors } = await open('2030-03-08', ['注意の店', '乙']);
+  const text = ['1行目', '2行目', '3行目', '4行目', '5行目', '6行目'].join('\n');
+  await page.evaluate(async (t) => { showDay(await api('day', { method: 'POST', body: { action: 'note', date: day.date, name: '注意の店', text: t } })); }, text);
+  const box = page.locator('#nextCard .caution');
+  assert.match(await box.innerText(), /注意点（次回も表示）[\s\S]*1行目[\s\S]*6行目/);
+  assert.equal(await box.evaluate((e) => e.scrollHeight <= e.clientHeight + 1), true, '途中で切れていない');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});

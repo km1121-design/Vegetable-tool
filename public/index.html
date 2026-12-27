@@ -137,8 +137,8 @@
   #nextCard .head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
   #nextCard .name { font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
   #nextCard .addr { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
-  #nextCard .memo { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; padding: 4px 8px; background: var(--bg); border-radius: 6px;
-    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+  #nextCard .memo { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; padding: 4px 8px; background: var(--bg); border-radius: 6px; }
+  #nextCard .caution { margin-left: 0; }
   #nextCard button.link { margin: 2px 0 0; }
   #nextCard .lockCheck { margin-left: 0; }
   #nextCard a.btn { display: block; text-align: center; margin-top: 8px; padding: 8px 12px; overflow-wrap: anywhere; }
@@ -509,22 +509,7 @@
         if (!open) { box.classList.add('folded'); box.querySelector('.addr').hidden = true; return box; }
       }
       if (s.note) box.append(el('div', { className: 'note', textContent: s.note }));
-      if (s.caution || s.photos.length) {
-        const caution = el('div', { className: 'caution' }, el('b', { textContent: '注意点（次回も表示）' }), s.caution);
-        if (s.photos.length) {
-          caution.append(el('b', { className: 'thumbsLabel', textContent: '案内写真（置き場所などの見本・毎回の記録ではありません）' }));
-          caution.append(el('div', { className: 'thumbs' }, ...s.photos.map((id, i) => {
-            const img = el('img', { alt: `${s.name}の写真 ${i + 1}` });
-            loadPhoto(id).then((src) => { img.src = src; }).catch(() => { img.alt = '読めませんでした'; });
-            const btn = el('button', { type: 'button' }, img);
-            btn.setAttribute('aria-label', `${s.name}の写真 ${i + 1} を大きく見る`);
-            btn.onclick = () => openPhoto(s, id, i);
-            return btn;
-          })));
-        }
-        caution.append(el('small', { textContent: [s.cautionBy, s.cautionAt].filter(Boolean).join(' ・ ') }));
-        box.append(caution);
-      }
+      if (s.caution || s.photos.length) box.append(cautionBox(s));
       const noteBtn = el('button', { className: 'link', textContent: s.caution ? '注意点を直す' : '注意点を書く' });
       noteBtn.onclick = () => editNote(s);
       // 写真を足す：押すとカメラが起動してその場で撮る。前に撮った写真は「アルバムから」で選ぶ（何枚でも）。
@@ -657,6 +642,24 @@
     return Boolean(askOut && askOut.id === id && Date.now() - askOut.at < ASK_MS);
   }
 
+  /** 注意点と案内写真の枠（一覧と「次にやること」の両方で使う）。 */
+  function cautionBox(s) {
+    const caution = el('div', { className: 'caution' }, el('b', { textContent: '注意点（次回も表示）' }), s.caution);
+    if (s.photos.length) {
+      caution.append(el('b', { className: 'thumbsLabel', textContent: '案内写真（置き場所などの見本・毎回の記録ではありません）' }));
+      caution.append(el('div', { className: 'thumbs' }, ...s.photos.map((id, i) => {
+        const img = el('img', { alt: `${s.name}の写真 ${i + 1}` });
+        loadPhoto(id).then((src) => { img.src = src; }).catch(() => { img.alt = '読めませんでした'; });
+        const btn = el('button', { type: 'button' }, img);
+        btn.setAttribute('aria-label', `${s.name}の写真 ${i + 1} を大きく見る`);
+        btn.onclick = () => openPhoto(s, id, i);
+        return btn;
+      })));
+    }
+    caution.append(el('small', { textContent: [s.cautionBy, s.cautionAt].filter(Boolean).join(' ・ ') }));
+    return caution;
+  }
+
   /** いちばん上の「次にやること」。次の1件だけを、店名入りの完了ボタンといっしょに出す。 */
   let nextShown = { id: '', at: 0 };
   function renderNext(data) {
@@ -676,9 +679,10 @@
     if (s.deadline) tag(` due${isLateSoon(data.date, s.deadline) ? ' late' : ''}`, `⏰ ${s.deadline}まで`);
     tag((s.count ?? 1) > 1 ? ' qty' : '', `📦 ${s.count ?? 1}個`);
     const parts = [top, head, el('div', { className: 'addr', textContent: s.address })];
-    const memo = [s.note, s.caution].filter(Boolean).join('\n');
-    if (memo) parts.push(el('div', { className: 'memo', textContent: memo }));
-    const more = el('button', { type: 'button', className: 'link', textContent: `くわしく見る${s.photos?.length ? `（写真 ${s.photos.length}枚）` : ''} ▾` });
+    // 備考・注意点・案内写真は、省かずに最初から全部出す
+    if (s.note) parts.push(el('div', { className: 'memo', textContent: s.note }));
+    if (s.caution || s.photos?.length) parts.push(cautionBox(s));
+    const more = el('button', { type: 'button', className: 'link', textContent: '一覧で見る ▾' });
     more.onclick = () => document.querySelector(`.stop[data-id="${CSS.escape(s.id)}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     parts.push(more);
     const wait = s.lock && !lockChecked.has(s.id);
