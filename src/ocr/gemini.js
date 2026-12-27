@@ -11,7 +11,7 @@ const RETRY_DELAYS_MS = [1500, 4000];
 export const ocrKey = () => process.env.GEMINI_API_KEY?.trim() || null;
 export const ocrModel = () => process.env.OCR_MODEL?.trim() || DEFAULT_MODEL;
 
-export const OCR_PROMPT = `この写真は、配送先の一覧表（列：会社名・住所・備考。左に ✔ の列があることもある）です。
+export const OCR_PROMPT = `この写真は、配送先の一覧表（列：会社名（「店舗名」「店名」と書いてあることもある）・住所・備考。左に ✔ の列があることもある）です。
 表の行を上から順に、写っている文字のとおりに書き写してください。
 
 決まり:

@@ -1531,3 +1531,15 @@ test('積み込みのチェックと納品の個数：入力なしは1個。読�
   assert.equal(bad.status, 404);
   assert.equal((await call(day, { token: yamada, body: { action: 'load', date, items: [] } })).status, 400);
 });
+
+test('配送リスト：見出しが「店舗名」でも読める。備考が何行もある店の備考が、上下の店に混ざらない', async () => {
+  const cell = (x, y, s) => ({ p: 1, x: x - s.length * 2, y, w: s.length * 4, s });
+  const items = [cell(190, 62, '\u3000店舗名'), cell(400, 62, '住所'), cell(655, 62, '備考欄')];
+  const rows = [[74, '見本A'], [86, '見本B'], [110.4, '見本C'], [134.8, '見本D'], [146.8, '見本E']];
+  rows.forEach(([y, name], i) => items.push(cell(190, y, name), cell(400, y, `東京都見本区${i + 1}`)));
+  // C だけ4行（表の行の高さは12、備考の行の間は8.7）。E は備考なし
+  for (const [y, s] of [[74, 'A備考'], [86, 'B備考'], [97.4, 'C備考1'], [106.1, 'C備考2'], [114.8, 'C備考3'], [123.5, 'C備考4'], [134.8, 'D備考']]) items.push(cell(655, y, s));
+  const got = route.parseListItems(items);
+  assert.equal(got.error, undefined);
+  assert.deepEqual(got.stops.map((s) => [s.name, s.note]), [['見本A', 'A備考'], ['見本B', 'B備考'], ['見本C', 'C備考1\nC備考2\nC備考3\nC備考4'], ['見本D', 'D備考'], ['見本E', '']]);
+});
