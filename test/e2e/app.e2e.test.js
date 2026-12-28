@@ -706,3 +706,19 @@ test('「次にやること」にも、注意点が省略されずに最初か�
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('戻り予定の LINE は「縁様に戻ります」。画面の道案内は出発地点の名前のまま', async () => {
+  const { ctx, page, errors } = await open('2030-03-09');
+  await page.evaluate(async () => {
+    const rows = [{ run: '1便', name: '甲', address: '東京都見本区1-1' }, { run: '2便', name: '乙', address: '東京都見本区1-2' }];
+    showDay(await api('day', { method: 'POST', body: { action: 'save', date: day.date, course: day.course, rows } }));
+  });
+  await doneButtons(page).first().click();
+  const send = page.locator('#backCard a[href^="https://line.me/"]');
+  await send.waitFor();
+  const text = await send.evaluate((a) => new URL(a.href).searchParams.get('text'));
+  assert.match(text, /^1便終了しました。\n(\d{2}:\d{2}|--:--)頃縁様に戻ります。$/);
+  assert.match(await page.textContent('#backCard'), /メゾン新高島平へ道案内/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
