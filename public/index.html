@@ -1581,7 +1581,9 @@
     d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5);
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
-  const backReport = (b, time, place) => `${b.run}終了しました。\n${time}頃${place}に戻ります。`;
+  // 戻り先は、建物の名前ではなく取引先の名前で伝える（画面の道案内は出発地点の名前のまま）
+  const BACK_TO = '縁様';
+  const backReport = (b, time) => `${b.run}終了しました。\n${time}頃${BACK_TO}に戻ります。`;
   /** 戻りの枠の状態（描き直しても消えないように）。 */
   const back = { key: '', eta: '', note: '', manual: false, busy: false };
   /** スマホの今いる場所（使えなければ null）。 */
@@ -1631,7 +1633,7 @@
     }
     const time = el('input', { type: 'time', id: 'backTime', value: back.eta, step: 300 });
     const send = el('a', { className: 'btn good', id: 'backLine', target: '_blank', rel: 'noopener', textContent: '戻り予定 → LINE' });
-    const sync = () => { back.eta = time.value; send.href = lineUrl(backReport(b, time.value || '--:--', place)); };
+    const sync = () => { back.eta = time.value; send.href = lineUrl(backReport(b, time.value || '--:--')); };
     time.oninput = () => { back.manual = true; sync(); };
     sync();
     send.onclick = (event) => {
