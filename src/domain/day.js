@@ -159,25 +159,65 @@ export function lastCourseList(stops, date, course, courseOf = (s) => s.course) 
   return { date: from, stops: list.map((s) => ({ run: s.run ?? '', name: s.name, address: s.address ?? '', note: s.note ?? '' })) };
 }
 
-/**
- * 備考の無い配送先に、過去に取り込んだリストの備考を入れる（同じ店＝keyOf が同じ。いちばん新しい、空でない備考）。
- * 今回の PDF に備考があれば、そちらをそのまま使う。
- * @returns {{ stops: object[], filled: number }}
+/*
+ * 標準の備考：店ごとに1つ持つ備考。配送リストを取り込むたびに、その日の備考で更新する。
+ *   - その日のリストに備考が無い店 … 標準の備考を入れる
+ *   - その日の備考が時間だけ（「14時まで」）… 時間はその日のもの、入れ方・鍵などは標準から足す
+ *     （コース表によっては時間しか書いていないので、それでキーボックスなどを消してしまわないように）
+ *   - それ以外 … その日の備考をそのまま使い、標準も新しくする（古い鍵の番号などを混ぜない）
  */
-export function fillPastNotes(stops, past, keyOf) {
-  const latest = new Map();
-  const sorted = [...(past ?? [])].filter((s) => s?.name && String(s.note ?? '').trim()).sort((a, b) => String(b.date).localeCompare(String(a.date)));
-  for (const s of sorted) {
+const tidy = (note) => String(note ?? '').replace(/\r/g, '').trim();
+const squash = (text) => text.normalize('NFKC').replace(/\s/g, '').replace(/[~～]/g, '〜');
+const TIME_RE = /(午前|午後)?\d{1,2}(:\d{2}|時半|時(\d{1,2}分)?)/g;
+/** 時間の指定だけの言葉か（「14時まで」「11時目安」「納品時間7:30〜11:30」「14時までに納品する」）。 */
+function onlyTime(text) {
+  const t = squash(text);
+  const rest = t.replace(TIME_RE, '');
+  return rest !== t && !rest.replace(/納品時間|納品する|納品|まで|目安|ごろ|頃|土日|土曜|日曜|平日|必着|指定|に|は|[〜\-(),、。:・]/g, '');
+}
+/** 標準の備考から、時間の指定を除いた残り。 */
+function withoutTime(note) {
+  return tidy(note).split('\n').map((line) => line.split(/[ \u3000]+/).filter((w) => w && !onlyTime(w)).join(' ')).filter(Boolean).join('\n');
+}
+/** その日の備考と標準の備考から、使う備考（＝次の標準）を決める。 */
+export function combineNote(standard, today) {
+  const std = tidy(standard);
+  const now = tidy(today);
+  if (!now) return std;
+  if (!std || !onlyTime(now)) return now;
+  const rest = withoutTime(std);
+  if (!rest) return now;
+  // 時間も標準と同じなら、標準の書き方のまま
+  return std.split(/\s+/).some((w) => squash(w) === squash(now)) ? std : `${now}\n${rest}`;
+}
+/**
+ * 店ごとの標準の備考（key → 備考）。stored（「注意点」タブの「標準の備考」）があればそれ。
+ * まだ無い店は、過去に取り込んだリストを古い順にたどって決める（前回の写しの行は見ない）。
+ */
+export function standardNotes(past, stored, keyOf) {
+  const out = new Map();
+  const rows = [...(past ?? [])].filter((s) => s?.name && tidy(s.note) && !isCopied(s)).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  for (const s of rows) {
     const key = keyOf(s.name);
-    if (key && !latest.has(key)) latest.set(key, String(s.note).trim());
+    if (key) out.set(key, combineNote(out.get(key), s.note));
   }
+  for (const n of stored ?? []) if (n?.key && tidy(n.standard)) out.set(n.key, tidy(n.standard));
+  return out;
+}
+/**
+ * 取り込む配送先に標準の備考を当てる。
+ * @returns {{ stops: object[], filled: number, next: Map<string,{name:string,note:string}> }} next：新しい標準の備考
+ */
+export function applyStandard(stops, standard, keyOf) {
   let filled = 0;
+  const next = new Map();
   const out = (stops ?? []).map((s) => {
-    if (String(s.note ?? '').trim()) return s;
-    const note = latest.get(keyOf(s.name));
-    if (!note) return s;
+    const key = keyOf(s.name);
+    const note = combineNote(standard.get(key), s.note);
+    if (key && note) next.set(key, { name: s.name, note });
+    if (note === tidy(s.note)) return s;
     filled += 1;
     return { ...s, note, notePast: true };
   });
-  return { stops: out, filled };
+  return { stops: out, filled, next };
 }
