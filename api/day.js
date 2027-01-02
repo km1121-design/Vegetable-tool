@@ -27,7 +27,7 @@
 import { requireUser } from '../src/auth/users.js';
 import { runOps, read, upsert, replace } from '../src/storage/sheet.js';
 import { STOPS, NOTES, ORDERS, PAYS, COURSE_TAB, stopFromRow, stopToRow, noteFromRow, orderFromRow, cleanCount } from '../src/domain/tables.js';
-import { mergeLoaded, mergeRun, insertStop, removeStops, moveStopTo, placeBook, newStopId, applySavedOrder, orderKey, fillPastNotes, lastCourseList, isCopied } from '../src/domain/day.js';
+import { mergeLoaded, mergeRun, insertStop, removeStops, moveStopTo, placeBook, newStopId, applySavedOrder, orderKey, standardNotes, applyStandard, combineNote, lastCourseList, isCopied } from '../src/domain/day.js';
 import { failBody } from '../src/apiError.js';
 import {
   DEPARTURE, DEPARTURE_NAME, courseBook, isDate, jstNow,
@@ -260,9 +260,9 @@ export default async function handler(request, response) {
       if (action === 'preview') {
         if (!isDate(body.date)) return response.status(200).json({ total: parsed.stops.length, checked: parsed.checked, stops: chosen });
         // 取り違えの確かめ：同じ PDF がその日のほかのコースにもう入っていないか、選んだコースに別のリストが入っていないか
-        const [stopsNow, , coursesNow, everStops] = await runOps(user.code, [...dayReads(body.date), read(STOPS)]);
-        // 備考の無い店には、過去に取り込んだときの備考を入れて見せる
-        const { stops: picked, filled: pastNotes } = fillPastNotes(chosen, everStops.rows.map(stopFromRow), placeKey);
+        const [stopsNow, notesNow, coursesNow, everStops] = await runOps(user.code, [...dayReads(body.date), read(STOPS)]);
+        // 備考の無い店などには、標準の備考を入れて見せる
+        const { stops: picked, filled: pastNotes } = applyStandard(chosen, standardNotes(everStops.rows.map(stopFromRow), notesNow.rows.map(noteFromRow), placeKey), placeKey);
         const result = { total: parsed.stops.length, checked: parsed.checked, stops: picked, pastNotes };
         const book = courseBook(coursesNow.rows);
         const course = book.has(body.course) ? body.course : book.forDate(body.date);
@@ -292,9 +292,12 @@ export default async function handler(request, response) {
       }
       const date = body.date;
       if (!isDate(date)) return fail(response, 400, '日付が正しくありません。');
-      const [stopsNow, , coursesNow, ordersNow, everStops] = await runOps(user.code, [...dayReads(date), read(ORDERS), read(STOPS)]);
-      // 備考の無い店には、過去に取り込んだときの備考を入れる（今回の PDF に備考があればそちら）
-      const { stops: picked, filled: pastNotes } = fillPastNotes(chosen, everStops.rows.map(stopFromRow), placeKey);
+      const [stopsNow, notesNow, coursesNow, ordersNow, everStops] = await runOps(user.code, [...dayReads(date), read(ORDERS), read(STOPS)]);
+      // 備考の無い店などには標準の備考を入れ、今回の備考で標準を新しくする
+      const notes = new Map(notesNow.rows.map(noteFromRow).map((n) => [n.key, n]));
+      const { stops: picked, filled: pastNotes, next: standard } = applyStandard(chosen, standardNotes(everStops.rows.map(stopFromRow), [...notes.values()], placeKey), placeKey);
+      const noteRows = [...standard].filter(([key, n]) => notes.get(key)?.standard !== n.note)
+        .map(([key, n]) => ({ 配送先キー: key, 標準の備考: n.note, ...(notes.has(key) ? {} : { 会社名: n.name }) }));
       const book = courseBook(coursesNow.rows);
       const course = book.has(body.course) ? body.course : book.forDate(date);
       // 入れ替えるのは、その日のこのコースの分だけ（ほかのコースのリストはそのまま）
@@ -304,7 +307,7 @@ export default async function handler(request, response) {
       // 標準で位置が変わった店の数（画面で知らせて、PDF の順番に戻せるようにする）
       const reordered = ordered.filter((s, i) => s !== picked[i]).length;
       const next = run ? mergeRun(old, ordered, run, { course }) : mergeLoaded(old, ordered, { course });
-      const results = await runOps(user.code, [replace(STOPS, { 日付: date, コース: course }, next.map((s) => stopToRow(s, date))), ...dayReads(date)]);
+      const results = await runOps(user.code, [replace(STOPS, { 日付: date, コース: course }, next.map((s) => stopToRow(s, date))), ...(noteRows.length ? [upsert(NOTES, noteRows)] : []), ...dayReads(date)]);
       return response.status(200).json({ ...dayFrom(date, results, course), reordered, pastNotes, run });
     }
 
@@ -321,7 +324,9 @@ export default async function handler(request, response) {
       const id = ID_RE.test(String(body.stop?.id ?? '')) ? String(body.stop.id) : newStopId();
       const read1 = await readDay(user.code, date, body.course);
       const { course } = read1;
-      const next = insertStop(read1.stops, { ...stop, id }, { after, at, course });
+      // 備考を書かずに足した店には、標準の備考を入れる
+      const known = read1.results[1].rows.map(noteFromRow).find((n) => n.key === placeKey(stop.name));
+      const next = insertStop(read1.stops, { ...stop, note: combineNote(known?.standard, stop.note), id }, { after, at, course });
       if (!next) return response.status(200).json(dayFrom(date, read1.results, course));
       const rows = next.map((s) => stopToRow({ ...s, course }, date));
       const results = await runOps(user.code, [replace(STOPS, { 日付: date, コース: course }, rows), ...dayReads(date)]);

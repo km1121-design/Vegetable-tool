@@ -275,7 +275,7 @@ test('注意点：書いた注意点は次の日の同じ配送先にも出る�
 
   // 直すと上書き（行は増えない）。空にすると消える
   await call(day, { token: suzuki, body: { action: 'note', date: '2026-11-26', name: '見本商店一号店', text: '鍵は左のポスト' } });
-  assert.equal(tab('注意点').rows.length, 2);
+  assert.equal(tab('注意点').rows.filter((r) => r[1].replace(/\s/g, '') === '見本商店一号店').length, 1);
   const fixed = await call(day, { token: yamada, method: 'GET', url: '/api/day?date=2026-11-24' });
   assert.equal(fixed.data.stops[0].caution, '鍵は左のポスト');
   assert.equal(fixed.data.stops[0].cautionBy, '鈴木');
@@ -303,7 +303,7 @@ test('写真：注意点に足すとドライブのフォルダに入り、次�
   const file = drive.files.get(first.photos[0]);
   assert.equal(file.parent.name, '縁 野菜配送 写真');
   assert.equal(file.blob.mime, 'image/jpeg');
-  assert.deepEqual(tab('注意点').rows[0], ['配送先キー', '会社名', '注意点', '更新者', '更新日時', '写真', '鍵', '位置']);
+  assert.deepEqual(tab('注意点').rows[0], ['配送先キー', '会社名', '注意点', '更新者', '更新日時', '写真', '鍵', '位置', '標準の備考']);
 
   // 見る（ログインした人なら誰でも）
   const seen = await call(photo, { token: suzuki, method: 'GET', url: `/api/photo?id=${first.photos[0]}` });
@@ -1257,12 +1257,46 @@ test('備考の無い店には、過去に取り込んだときの備考を入�
   assert.equal(saved.data.stops[0].lock, true, '入れた備考からも鍵の店とわかる');
   const head = tab('配送').rows[0];
   assert.ok(!head.includes('notePast'), 'シートには余計な列を足さない');
-  // 単体：いちばん新しい空でない備考
-  const { stops, filled } = dayDomain.fillPastNotes([{ name: 'A' }], [
-    { name: 'A', date: '2026-11-01', note: '古い' }, { name: 'A', date: '2026-11-20', note: '新しい' }, { name: 'A', date: '2026-11-22', note: '' },
-  ], route.placeKey);
-  assert.equal(filled, 1);
-  assert.equal(stops[0].note, '新しい');
+  // 「注意点」タブに標準の備考が残る（今回の備考があった店は新しくなる）。注意点は空のまま
+  const std = () => { const [h, ...rows] = tab('注意点').rows; return Object.fromEntries(rows.map((r) => [r[h.indexOf('会社名')], r[h.indexOf('標準の備考')]])); };
+  assert.deepEqual(std(), { 見本カフェ: 'キーボックス 見本\n10時まで', 見本パン: '表から' });
+  assert.equal(saved.data.stops[0].caution, '');
+  // 注意点を書いても標準の備考は消えない。標準の備考を更新しても注意点は消えない
+  await call(day, { token: yamada, body: { action: 'note', date: '2026-11-25', name: '見本カフェ', text: '犬に注意' } });
+  // 時間だけの備考：時間は今回のもの、ほかは標準から。標準の鍵の情報は消えない
+  const timeOnly = await call(day, { token: yamada, body: { action: 'save', date: '2026-11-26', course: 'コース表', rows: [{ name: '見本カフェ', address: '東京都見本1-1', note: '14時まで' }] } });
+  assert.equal(timeOnly.data.stops[0].note, '14時まで\nキーボックス 見本');
+  assert.equal(timeOnly.data.stops[0].deadline, '14:00');
+  assert.equal(timeOnly.data.stops[0].caution, '犬に注意');
+  assert.equal(std()['見本カフェ'], '14時まで\nキーボックス 見本');
+  // 急な追加で備考を書かなければ、標準の備考が入る
+  const added = await call(day, { token: yamada, body: { action: 'add', date: '2026-11-26', course: 'コース表', stop: { name: '見本パン', address: '東京都見本2-2' } } });
+  assert.equal(added.data.stops.find((s) => s.name === '見本パン').note, '表から');
+  // シートで標準の備考を直せば、次からそれを使う（データベースのときは「シートから取り込み直す」のあと）
+  const sheet = tab('注意点').rows;
+  sheet.find((r) => r[1] === '見本カフェ')[sheet[0].indexOf('標準の備考')] = '宅配ボックスへ';
+  const pre2 = await call(day, { token: yamada, body: { action: 'preview', date: '2026-11-27', course: 'コース表', rows: [{ name: '見本カフェ', address: '東京都見本1-1' }] } });
+  if (process.env.ENISHI_STORE !== 'db') assert.equal(pre2.data.stops[0].note, '宅配ボックスへ');
+});
+
+test('標準の備考の決まり：時間だけなら標準から足す、それ以外は新しいほうをそのまま使う', () => {
+  const { combineNote, standardNotes } = dayDomain;
+  const std = '14時まで 店内納品 キーボックス 見本';
+  assert.equal(combineNote(std, ''), std);
+  assert.equal(combineNote(std, '14時まで'), std, '時間も同じなら標準のまま');
+  assert.equal(combineNote(std, '１１時半まで'), '１１時半まで\n店内納品 キーボックス 見本');
+  assert.equal(combineNote(std, '納品時間7:30〜11:30'), '納品時間7:30〜11:30\n店内納品 キーボックス 見本');
+  assert.equal(combineNote(std, '11時目安'), '11時目安\n店内納品 キーボックス 見本');
+  // 中身のある備考は、古い鍵の番号などを混ぜずに置き換える
+  assert.equal(combineNote(std, 'ポスト番号 右にA2回 14時まで'), 'ポスト番号 右にA2回 14時まで');
+  assert.equal(combineNote('10時まで', '11時まで'), '11時まで');
+  assert.equal(combineNote('14時まで（土日11時まで） 裏口へ', '10時まで'), '10時まで\n裏口へ');
+  const past = [
+    { id: 's3', name: 'A', date: '2026-11-22', note: '14時まで' }, { id: 's1', name: 'A', date: '2026-11-01', note: '11時まで 裏口' },
+    { id: 's4', name: 'A', date: '2026-11-23', note: '' }, { id: 'f20261130x_1', name: 'A', date: '2026-11-30', note: '古い写し' }, { id: 's5', name: 'B', date: '2026-11-01', note: '過去' },
+  ];
+  const got = standardNotes(past, [{ key: 'b', standard: 'シートで直した' }], route.placeKey);
+  assert.deepEqual([...got], [['a', '14時まで\n裏口'], ['b', 'シートで直した']]);
 });
 
 test('後から届いた完了（送り待ち）は、押した時刻で記録する（今日の3時間前まで）', async () => {
